@@ -196,13 +196,13 @@ pub fn io_msg(e: &std::io::Error) -> String {
 #[cfg(test)]
 pub(crate) mod testutil {
     use std::path::PathBuf;
-    /// A fresh temp dir under $HOME/buildfs/tmp/files-test-* (the only place tests may touch).
+    /// A fresh `files-test-*` dir in the temp dir (`$TMPDIR`: on the development machine `~/buildfs/tmp`), the only
+    /// place tests may touch.
     pub fn tempdir(tag: &str) -> PathBuf {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let base = std::env::var_os("HOME").map(PathBuf::from).expect("HOME").join("buildfs/tmp");
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let d = base.join(format!("files-test-{}-{}-{}", tag, std::process::id(), n));
-        assert!(d.to_string_lossy().contains("/buildfs/tmp/files-test-"));
+        let d = std::env::temp_dir().join(format!("files-test-{}-{}-{}", tag, std::process::id(), n));
+        assert!(d.file_name().is_some_and(|f| f.to_string_lossy().starts_with("files-test-")));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
