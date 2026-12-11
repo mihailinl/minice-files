@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs>
+  <linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E3E8EF"/></linearGradient>
+  <linearGradient id="fd" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FDFEFF"/><stop offset="1" stop-color="#C3CCD8"/></linearGradient>
+  <filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.4"/></filter><linearGradient id="vg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A86BFF"/><stop offset="1" stop-color="#6A2BD8"/></linearGradient><linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.38"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.05"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<path d="M33,10 H80 L104,34 V109 Q104,118 95,118 H33 Q24,118 24,109 V19 Q24,10 33,10Z" transform="translate(0,2.5)" fill="#000" fill-opacity="0.38" filter="url(#sh)"/>
+<path d="M33,10 H80 L104,34 V109 Q104,118 95,118 H33 Q24,118 24,109 V19 Q24,10 33,10Z" fill="url(#pg)"/>
+<path d="M88.00,46.00 L91.16,46.05 L92.45,46.20 L93.39,46.45 L94.13,46.80 L94.73,47.27 L95.20,47.87 L95.55,48.61 L95.80,49.55 L95.95,50.84 L96.00,54.00 L96.00,86.00 L95.95,89.16 L95.80,90.45 L95.55,91.39 L95.20,92.13 L94.73,92.73 L94.13,93.20 L93.39,93.55 L92.45,93.80 L91.16,93.95 L88.00,94.00 L40.00,94.00 L36.84,93.95 L35.55,93.80 L34.61,93.55 L33.87,93.20 L33.27,92.73 L32.80,92.13 L32.45,91.39 L32.20,90.45 L32.05,89.16 L32.00,86.00 L32.00,54.00 L32.05,50.84 L32.20,49.55 L32.45,48.61 L32.80,47.87 L33.27,47.27 L33.87,46.80 L34.61,46.45 L35.55,46.20 L36.84,46.05 L40.00,46.00Z" fill="url(#vg)"/>
+<path d="M88.00,46.00 L91.16,46.05 L92.45,46.20 L93.39,46.45 L94.13,46.80 L94.73,47.27 L95.20,47.87 L95.55,48.61 L95.80,49.55 L95.95,50.84 L96.00,54.00 L96.00,62.00 L95.95,65.16 L95.80,66.45 L95.55,67.39 L95.20,68.13 L94.73,68.73 L94.13,69.20 L93.39,69.55 L92.45,69.80 L91.16,69.95 L88.00,70.00 L40.00,70.00 L36.84,69.95 L35.55,69.80 L34.61,69.55 L33.87,69.20 L33.27,68.73 L32.80,68.13 L32.45,67.39 L32.20,66.45 L32.05,65.16 L32.00,62.00 L32.00,54.00 L32.05,50.84 L32.20,49.55 L32.45,48.61 L32.80,47.87 L33.27,47.27 L33.87,46.80 L34.61,46.45 L35.55,46.20 L36.84,46.05 L40.00,46.00Z" fill="url(#gloss)"/>
+<path d="M58,60 L76,70 L58,80Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+<path d="M80,10 L104,34" stroke="#000" stroke-opacity="0.08" stroke-width="3"/>
+<path d="M80,10 V27 Q80,34 87,34 H104Z" fill="url(#fd)"/>
+<path d="M33,10 H80 L104,34 V109 Q104,118 95,118 H33 Q24,118 24,109 V19 Q24,10 33,10Z" fill="none" stroke="#000" stroke-opacity="0.20" stroke-width="1.2"/>
+</svg>

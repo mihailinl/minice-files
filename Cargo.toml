@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["."]
+
+[package]
+name = "minice-files"
+description = "MiniceOS file manager: Finder-like, fast, never blocks the UI thread"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+minice-ui = { path = "../../shell/minice-ui", features = ["dnd", "fx", "screen"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "thread-pool", "svg", "image", "canvas", "crisp", "wayland", "advanced", "web-colors"] }
+libc = "0.2"
+notify = { version = "8.2", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+png = "0.18"
+md-5 = "0.10"
+infer = { version = "0.22", default-features = false }
+percent-encoding = "2.3"
+
+[dev-dependencies]
+
+[profile.release]
+opt-level = 3
+strip = true
+lto = "thin"
+codegen-units = 4
+
+# Same patches as shell/Cargo.toml (patches only apply from the root workspace being built).
+[patch.crates-io]
+softbuffer = { path = "../../shell/vendor/softbuffer" }
+iced_tiny_skia = { path = "../../shell/vendor/iced_tiny_skia" }

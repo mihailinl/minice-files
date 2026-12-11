@@ -1,0 +1,150 @@
+//! Background job queue: every operation runs on its own thread; the UI only reads atomics and gets
+//! events (conflict questions, completion) through a sink.
+use super::trash::Trash;
+use super::{fsops, Answer, Choice, Conflict, Ctx, Progress, Report, Undo};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone)]
+pub enum JobKind {
+    Copy { srcs: Vec<PathBuf>, dst: PathBuf },
+    Move { srcs: Vec<PathBuf>, dst: PathBuf },
+    /// A mouse drop: move within a filesystem, copy across (Finder's rule).
+    Drop { srcs: Vec<PathBuf>, dst: PathBuf },
+    Duplicate(Vec<PathBuf>),
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    Undo(Undo),
+}
+
+impl JobKind {
+    pub fn title(&self) -> String {
+        let n = |v: &Vec<PathBuf>| {
+            if v.len() == 1 {
+                format!("\u{201C}{}\u{201D}", v[0].file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+            } else {
+                format!("{} items", v.len())
+            }
+        };
+        let dir = |p: &PathBuf| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
+        match self {
+            JobKind::Copy { srcs, dst } => format!("Copying {} to \u{201C}{}\u{201D}", n(srcs), dir(dst)),
+            JobKind::Move { srcs, dst } | JobKind::Drop { srcs, dst } => format!("Moving {} to \u{201C}{}\u{201D}", n(srcs), dir(dst)),
+            JobKind::Duplicate(v) => format!("Duplicating {}", n(v)),
+            JobKind::Trash(v) => format!("Moving {} to the Trash", n(v)),
+            JobKind::Delete(v) => format!("Deleting {}", n(v)),
+            JobKind::Undo(u) => u.label().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum JobEvent {
+    Conflict { job: u64, conflict: Conflict, reply: mpsc::Sender<Answer> },
+    Finished { job: u64, report: Report },
+}
+
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub id: u64,
+    pub title: String,
+    pub progress: Arc<Progress>,
+    pub cancel: Arc<AtomicBool>,
+    pub started: Instant,
+}
+
+/// Start a job thread. `sink` is called from the job thread.
+pub fn spawn(id: u64, kind: JobKind, trash: Trash, sink: impl Fn(JobEvent) + Send + Sync + 'static) -> Job {
+    let sink = Arc::new(sink);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let s2 = sink.clone();
+    let c2 = cancel.clone();
+    let resolver = Box::new(move |c: &Conflict| {
+        let (tx, rx) = mpsc::channel();
+        s2(JobEvent::Conflict { job: id, conflict: c.clone(), reply: tx });
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(a) => return a,
+                Err(mpsc::RecvTimeoutError::Timeout) if !c2.load(Ordering::Relaxed) => continue,
+                _ => return Answer { choice: Choice::Cancel, apply_to_all: false },
+            }
+        }
+    });
+    let mut ctx = Ctx::new(trash, resolver);
+    ctx.cancel = cancel.clone();
+    let job = Job { id, title: kind.title(), progress: ctx.progress.clone(), cancel, started: Instant::now() };
+    std::thread::Builder::new()
+        .name(format!("job-{id}"))
+        .spawn(move || {
+            let report = match &kind {
+                JobKind::Copy { srcs, dst } => fsops::copy_items(srcs, dst, &mut ctx),
+                JobKind::Move { srcs, dst } => fsops::move_items(srcs, dst, &mut ctx),
+                JobKind::Drop { srcs, dst } => fsops::drop_items(srcs, dst, &mut ctx),
+                JobKind::Duplicate(v) => fsops::duplicate_items(v, &mut ctx),
+                JobKind::Trash(v) => fsops::trash_items(v, &mut ctx),
+                JobKind::Delete(v) => fsops::delete_items(v, &mut ctx),
+                JobKind::Undo(u) => fsops::undo(u, &mut ctx),
+            };
+            sink(JobEvent::Finished { job: id, report });
+        })
+        .expect("spawn job thread");
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::testutil::tempdir;
+    use std::sync::Mutex;
+
+    #[test]
+    fn job_asks_through_sink_and_finishes() {
+        let d = tempdir("jobs");
+        std::fs::create_dir(d.join("dst")).unwrap();
+        std::fs::write(d.join("a"), "new").unwrap();
+        std::fs::write(d.join("dst/a"), "old").unwrap();
+        let (tx, rx) = mpsc::channel::<JobEvent>();
+        let tx = Mutex::new(tx);
+        let job = spawn(1, JobKind::Copy { srcs: vec![d.join("a")], dst: d.join("dst") }, Trash::at(d.join(".trash")), move |e| {
+            tx.lock().unwrap().send(e).unwrap();
+        });
+        assert!(job.title.contains("Copying"));
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            JobEvent::Conflict { conflict, reply, .. } => {
+                assert_eq!(conflict.dst, d.join("dst/a"));
+                reply.send(Answer { choice: Choice::KeepBoth, apply_to_all: false }).unwrap();
+            }
+            e => panic!("{e:?}"),
+        }
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            JobEvent::Finished { report, .. } => assert_eq!(report.done, vec![d.join("dst/a 2")]),
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(std::fs::read_to_string(d.join("dst/a")).unwrap(), "old");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn cancel_while_waiting_for_answer() {
+        let d = tempdir("jobcancel");
+        std::fs::create_dir(d.join("dst")).unwrap();
+        std::fs::write(d.join("a"), "new").unwrap();
+        std::fs::write(d.join("dst/a"), "old").unwrap();
+        let (tx, rx) = mpsc::channel::<JobEvent>();
+        let tx = Mutex::new(tx);
+        let job = spawn(2, JobKind::Move { srcs: vec![d.join("a")], dst: d.join("dst") }, Trash::at(d.join(".trash")), move |e| {
+            tx.lock().unwrap().send(e).unwrap();
+        });
+        let JobEvent::Conflict { reply, .. } = rx.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!() };
+        job.cancel.store(true, Ordering::Relaxed);
+        let JobEvent::Finished { report, .. } = rx.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!() };
+        drop(reply);
+        assert!(report.cancelled);
+        assert_eq!(std::fs::read_to_string(d.join("dst/a")).unwrap(), "old");
+        assert!(d.join("a").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

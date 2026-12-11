@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs>
+  <linearGradient id="bk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#56A8F5"/><stop offset="1" stop-color="#2A7FE0"/></linearGradient>
+  <linearGradient id="ft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A2D8FF"/><stop offset="1" stop-color="#5BB4FA"/></linearGradient>
+  <filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.4"/></filter>
+</defs>
+<path d="M10,40 Q10,22 22,22 H46 Q51,22 54,26 L58,31 Q60,33 64,33 H106 Q118,33 118,44 V100 Q118,112 106,112 H22 Q10,112 10,100Z" transform="translate(0,3)" fill="#000" fill-opacity="0.35" filter="url(#sh)"/>
+<path d="M10,40 Q10,22 22,22 H46 Q51,22 54,26 L58,31 Q60,33 64,33 H106 Q118,33 118,44 V100 Q118,112 106,112 H22 Q10,112 10,100Z" fill="url(#bk)"/>
+<rect x="16" y="38" width="96" height="40" rx="4" fill="#fff" fill-opacity="0.9"/>
+<path d="M6,56 Q5,50 11,50 H117 Q123,50 122,56 L116,104 Q115,112 107,112 H21 Q13,112 12,104Z" fill="url(#ft)"/>
+<path d="M6,56 Q5,50 11,50 H117 Q123,50 122,56 L116,104 Q115,112 107,112 H21 Q13,112 12,104Z" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="1.2"/>
+
+</svg>

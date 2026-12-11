@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse and organise files (MiniceOS)
+Exec=minice-files %U
+Icon=minice-files
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;Core;
+MimeType=inode/directory;
+StartupWMClass=minice-files
+Keywords=files;folders;browser;finder;
