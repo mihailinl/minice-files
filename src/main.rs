@@ -23,6 +23,9 @@ fn usage() -> ! {
     std::process::exit(2)
 }
 
+/// The Wayland app id (also the .desktop file's name and the icon's).
+const APP_ID: &str = "minice-files";
+
 fn main() -> iced::Result {
     let t0 = std::time::Instant::now();
     // Renderer by measurement: tiny-skia keeps PSS near 25 MB against about 110 MB for wgpu and holds the display
@@ -69,6 +72,7 @@ fn main() -> iced::Result {
     }
     // the size is chosen before the window exists (resizing after it opened breaks iced, see minice_glass::screen)
     let size = size.unwrap_or_else(|| ui::first_size(minice_glass::screen::smallest_logical_size().map(|(w, h)| Size::new(w as f32, h as f32))));
+    minice_glass::kwin_effects::keep_own_frame(APP_ID);
     let args = app::Args { dir, script, shots };
     let boot = std::cell::RefCell::new(Some(args));
     let application = iced::application(move || app::App::boot(boot.borrow_mut().take().expect("boot once")), app::App::update, app::App::view)
@@ -83,7 +87,7 @@ fn main() -> iced::Result {
             transparent: true,
             // blur is ours (minice_glass::window_fx): through the protocol the compositor offers
             blur: false,
-            platform_specific: window::settings::PlatformSpecific { application_id: "minice-files".into(), ..Default::default() },
+            platform_specific: window::settings::PlatformSpecific { application_id: APP_ID.into(), ..Default::default() },
             ..Default::default()
         });
     minice_glass::fonts::load(application).run()
