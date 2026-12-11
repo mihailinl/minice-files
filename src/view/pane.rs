@@ -65,8 +65,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     let first = app.listing.selected.iter().next().map(|&i| &*app.listing.entry(i).name);
     let s = status_text(folders, files, app.listing.selected.len(), first, !app.listing.complete);
-    let (accent, track, knob) = (t.accent, t.white(0.14), t.ink);
-    let zoom = slider(0.0..=1.0, app.zoom, Message::Zoom).step(0.01f32).width(84).style(move |_, _| slider::Style {
+    // The tile size slider stays in the list view too (the mockup has it there, and the bar does not jump when the
+    // view changes), but there it only shows the grid's size: faded, and dragging it changes nothing.
+    let grid = app.mode == Mode::Grid;
+    let fade = |c: iced::Color| if grid { c } else { iced::Color { a: c.a * 0.4, ..c } };
+    let (accent, track, knob) = (fade(t.accent), fade(t.white(0.14)), fade(t.ink));
+    let now = app.zoom;
+    let zoom = slider(0.0..=1.0, app.zoom, move |z| Message::Zoom(if grid { z } else { now })).step(0.01f32).width(84).style(move |_, _| slider::Style {
         rail: slider::Rail { backgrounds: (accent.into(), track.into()), width: 4.0, border: border::rounded(2) },
         handle: slider::Handle { shape: slider::HandleShape::Circle { radius: 6.0 }, background: knob.into(), border_width: 0.0, border_color: knob },
     });
@@ -74,9 +79,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(f) = app.free_space {
         bar = bar.push(label(format!("{} free", human_size_round(f)), 12.0, t.muted));
     }
-    if app.mode == Mode::Grid {
-        bar = bar.push(glyph::icon(glyph::ZOOM_SMALL, 14.0, 1.6, t.muted)).push(zoom);
-    }
+    bar = bar.push(glyph::icon(glyph::ZOOM_SMALL, 14.0, 1.6, fade(t.muted))).push(zoom);
     let rule = t.white(0.05);
     let status = container(bar).height(STATUS_H).padding([0, 16]).center_y(STATUS_H).width(Length::Fill).style(move |_| container::Style {
         border: Border { width: 0.0, ..Default::default() },

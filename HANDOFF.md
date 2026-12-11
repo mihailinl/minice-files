@@ -21,6 +21,8 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
 - Live palette with Files itself (was item 2): `tools/vfiles.sh files --live-config`, then `minice-theme set --palette
   ember --accent mint` in the session: the same process repaints from Aurora/auto to Ember/mint
   (`docs/screenshots/live-palette.png`, before | after).
+- Zoom slider in the list view (was item 5): shown like the mockup, faded to 40 % and inert there (it is the grid's tile
+  size; the bar does not jump on a view switch). `docs/screenshots/list.png`.
 
 ## Left, in priority order
 3. README.md of minice-files is still the old MiniceOS text: rewrite (screenshots, build, install, architecture
@@ -29,7 +31,6 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
    (`cargo build --release`, copy to ~/.local/bin and ~/.local/share/applications, icon).
 4. Stale tools from MiniceOS: `tools/{kwin-run,kde-scene,shots,perf,dnd-test,overlay-test}.sh` reference
    minice-comp / old UI; port or delete. `opener.rs` still has MiniceOS bridge/apk paths (harmless).
-5. Status bar zoom slider is hidden in list view (it would do nothing; the mockup shows it) — `view/pane.rs`.
 6. Reduced motion is read (portal, KDE AnimationDurationFactor=0, GNOME) but not tested in a session.
 7. Clippy leftovers in the engine (opener.rs `.last()`, fsops.rs) and glass `screen.rs` (2 warnings).
 8. Not designed (§6), left as is: light palette (Pearl works, untuned), small windows (info panel hides < 940 px,
