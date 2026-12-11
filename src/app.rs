@@ -30,6 +30,8 @@ pub const RENAME_ID: &str = "rename";
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// another app asked to show folders or items (`crate::filemanager1`)
+    Reveal(crate::filemanager1::Reveal),
     WindowId(Option<window::Id>),
     WindowRaw(Option<Dnd>, Option<Arc<WindowFx>>),
     WindowSized(Size),
@@ -182,6 +184,8 @@ pub struct App {
     pub(crate) tx: mpsc::UnboundedSender<Message>,
     band_base: HashSet<u32>,
     pending_select: Vec<(String, bool)>,
+    /// the boot folder is only a placeholder until the first FileManager1 call (`Args::service`)
+    reveal_in_place: bool,
     pub free_space: Option<u64>,
     pub(crate) script: VecDeque<String>,
     pub(crate) shots_dir: PathBuf,
@@ -198,6 +202,10 @@ pub struct App {
 
 pub struct Args {
     pub dir: PathBuf,
+    /// names in `dir` to select once it is listed (`--select`, or a file named on the command line)
+    pub select: Vec<String>,
+    /// started by D-Bus activation: the first FileManager1 call replaces the boot folder instead of opening a tab
+    pub service: bool,
     pub script: Option<PathBuf>,
     pub shots: PathBuf,
 }
@@ -287,6 +295,7 @@ impl App {
             tx: tx.clone(),
             band_base: HashSet::new(),
             pending_select: Vec::new(),
+            reveal_in_place: args.service,
             free_space: None,
             script,
             shots_dir: args.shots,
@@ -302,6 +311,8 @@ impl App {
         };
         app.spawn_places();
         app.open_dir(args.dir, false);
+        app.pending_select = args.select.into_iter().map(|n| (n, false)).collect();
+        crate::filemanager1::serve(app.tx.clone());
         if let Some(ms) = crate::ui::file_view::trace_ms() {
             eprintln!("minice-files trace: boot done {ms:.1} ms after start");
         }
@@ -365,6 +376,32 @@ impl App {
         lister::spawn_list(path.clone(), gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
         lister::spawn_watch(path, gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
         self.refresh_info();
+    }
+
+    /// Show what another app asked for: a tab per folder (the boot tab itself when Files was started for this), the
+    /// items selected in the last one, the window raised.
+    fn reveal(&mut self, r: crate::filemanager1::Reveal) -> Task<Message> {
+        let n = r.folders.len();
+        for (i, (dir, names)) in r.folders.into_iter().enumerate() {
+            if std::mem::take(&mut self.reveal_in_place) {
+                self.open_dir(dir, true);
+            } else {
+                self.tabs.open(dir.clone());
+                self.open_dir(dir, false);
+            }
+            if i + 1 == n {
+                self.pending_select = names.into_iter().map(|n| (n, false)).collect();
+            }
+        }
+        if r.properties && !self.info_open {
+            self.info_open = true;
+            self.motion.info.set(1.0, Instant::now());
+        }
+        let select = self.try_pending_select();
+        match self.window {
+            Some(id) => Task::batch([select, window::gain_focus(id)]),
+            None => select,
+        }
     }
 
     pub(crate) fn reload(&mut self) {
@@ -767,6 +804,7 @@ impl App {
                     self.open_dir(d, false);
                 }
             }
+            Message::Reveal(r) => return self.reveal(r),
             Message::NewTab => {
                 self.tabs.open(ops::trash::home_dir());
                 self.open_dir(ops::trash::home_dir(), false);

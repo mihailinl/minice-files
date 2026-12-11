@@ -1,6 +1,7 @@
 //! minice-files: a fast file manager in the Minice glass style. See README.md for the design and the limits.
 mod app;
 mod dnd;
+mod filemanager1;
 mod info;
 mod keys;
 mod kind;
@@ -16,10 +17,10 @@ mod ui;
 mod view;
 
 use iced::{window, Color, Size};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
-    eprintln!("usage: minice-files [DIR] [--script FILE] [--shots DIR] [--size WxH]");
+    eprintln!("usage: minice-files [DIR | FILE | URI] [--select FILE]... [--service] [--size WxH] [--script FILE] [--shots DIR]");
     std::process::exit(2)
 }
 
@@ -47,6 +48,8 @@ fn main() -> iced::Result {
         });
     }
     let mut dir: Option<PathBuf> = None;
+    let mut select: Vec<PathBuf> = Vec::new();
+    let mut service = false;
     let mut script = std::env::var_os("MINICE_FILES_SCRIPT").map(PathBuf::from);
     let mut shots = std::env::var_os("MINICE_FILES_SHOTS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let mut size: Option<Size> = None;
@@ -60,20 +63,22 @@ fn main() -> iced::Result {
                 let (w, h) = s.split_once('x').unwrap_or_else(|| usage());
                 size = Some(Size::new(w.parse().unwrap_or_else(|_| usage()), h.parse().unwrap_or_else(|_| usage())));
             }
+            "--select" => select.push(it.next().map(|s| arg_path(&s)).unwrap_or_else(|| usage()).unwrap_or_else(|| usage())),
+            // started by D-Bus activation of org.freedesktop.FileManager1 (filemanager1.rs)
+            "--service" => service = true,
             "-h" | "--help" => usage(),
-            s if s.starts_with("file://") => dir = app::uri_to_path(s),
-            s if !s.starts_with('-') => dir = Some(PathBuf::from(s)),
+            s if s.starts_with("file://") || !s.starts_with('-') => dir = arg_path(s),
             _ => usage(),
         }
     }
-    let dir = dir.map(|d| std::path::absolute(&d).unwrap_or(d)).unwrap_or_else(ops::trash::home_dir);
+    let (dir, select) = start_at(dir, select, |p| p.is_dir()).unwrap_or_else(|| (ops::trash::home_dir(), Vec::new()));
     if std::env::var_os("MINICE_FILES_TRACE").is_some() {
         ui::file_view::trace_start(t0);
     }
     // the size is chosen before the window exists (resizing after it opened breaks iced, see minice_glass::screen)
     let size = size.unwrap_or_else(|| ui::first_size(minice_glass::screen::smallest_logical_size().map(|(w, h)| Size::new(w as f32, h as f32))));
     minice_glass::kwin_effects::keep_own_frame(APP_ID);
-    let args = app::Args { dir, script, shots };
+    let args = app::Args { dir, select, service, script, shots };
     let boot = std::cell::RefCell::new(Some(args));
     let application = iced::application(move || app::App::boot(boot.borrow_mut().take().expect("boot once")), app::App::update, app::App::view)
         .title(|a: &app::App| format!("{} \u{2014} Files", a.title()))
@@ -91,4 +96,61 @@ fn main() -> iced::Result {
             ..Default::default()
         });
     minice_glass::fonts::load(application).run()
+}
+
+/// A path or `file://` URI from the command line, made absolute.
+fn arg_path(s: &str) -> Option<PathBuf> {
+    let p = if s.starts_with("file://") { app::uri_to_path(s)? } else { PathBuf::from(s) };
+    Some(std::path::absolute(&p).unwrap_or(p))
+}
+
+/// The folder to open and the names to select in it: `--select FILE` opens FILE's folder with FILE selected (every
+/// `--select` in that folder too); a FILE given as the location does the same; a folder opens itself.
+fn start_at(dir: Option<PathBuf>, select: Vec<PathBuf>, is_dir: impl Fn(&Path) -> bool) -> Option<(PathBuf, Vec<String>)> {
+    let named = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    if let Some(first) = select.first() {
+        let parent = first.parent()?.to_path_buf();
+        let names = select.iter().filter(|p| p.parent() == Some(parent.as_path())).filter_map(|p| named(p)).collect();
+        return Some((parent, names));
+    }
+    let dir = dir?;
+    if is_dir(&dir) {
+        return Some((dir, Vec::new()));
+    }
+    match (dir.parent(), named(&dir)) {
+        (Some(parent), Some(name)) => Some((parent.to_path_buf(), vec![name])),
+        _ => Some((dir, Vec::new())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    #[test]
+    fn select_opens_the_folder_with_the_file_selected() {
+        let dirs = |q: &Path| q == Path::new("/home/u/Downloads") || q == Path::new("/home/u");
+        assert_eq!(start_at(None, vec![p("/home/u/Downloads/a.pdf")], dirs), Some((p("/home/u/Downloads"), vec!["a.pdf".into()])));
+        // more than one: those in the first one's folder
+        let two = vec![p("/home/u/Downloads/a.pdf"), p("/home/u/x.txt"), p("/home/u/Downloads/b.zip")];
+        assert_eq!(start_at(Some(p("/home/u")), two, dirs), Some((p("/home/u/Downloads"), vec!["a.pdf".into(), "b.zip".into()])));
+    }
+
+    #[test]
+    fn a_file_as_the_location_is_selected_in_its_folder() {
+        let dirs = |q: &Path| q == Path::new("/home/u/Downloads");
+        assert_eq!(start_at(Some(p("/home/u/Downloads")), vec![], dirs), Some((p("/home/u/Downloads"), vec![])));
+        assert_eq!(start_at(Some(p("/home/u/Downloads/a.pdf")), vec![], dirs), Some((p("/home/u/Downloads"), vec!["a.pdf".into()])));
+        assert_eq!(start_at(None, vec![], dirs), None);
+    }
+
+    #[test]
+    fn command_line_uris_are_paths() {
+        assert_eq!(arg_path("file:///home/u/My%20Files"), Some(p("/home/u/My Files")));
+        assert_eq!(arg_path("/tmp/a"), Some(p("/tmp/a")));
+    }
 }
