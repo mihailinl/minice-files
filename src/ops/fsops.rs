@@ -43,7 +43,7 @@ pub fn copy_file(src: &Path, dst: &Path, ctx: &Ctx) -> io::Result<()> {
     let mut s = File::open(src)?;
     let meta = s.metadata()?;
     let mut d = OpenOptions::new().write(true).create_new(true).mode(meta.mode() & 0o7777 | 0o200).open(dst)?;
-    let r = copy_data(&mut s, &mut d, meta.len(), ctx).and_then(|_| {
+    let r = copy_data(&mut s, &mut d, meta.len(), ctx).map(|_| {
         // keep the source's permissions and times
         let _ = fs::set_permissions(dst, fs::Permissions::from_mode(meta.mode() & 0o7777));
         let times = [
@@ -52,7 +52,6 @@ pub fn copy_file(src: &Path, dst: &Path, ctx: &Ctx) -> io::Result<()> {
         ];
         // SAFETY: fd is open; times is a valid 2-element array.
         unsafe { libc::futimens(d.as_raw_fd(), times.as_ptr()) };
-        Ok(())
     });
     if r.is_err() {
         drop(d);
@@ -1124,7 +1123,7 @@ mod tests {
         assert!(d.join("proj/info/a.trashinfo").exists());
         // in the real (home) Trash the info goes too
         let t = c.trash.trash(&d.join("proj/info/a.trashinfo")).unwrap();
-        delete_items(&[t.file.clone()], &mut c);
+        delete_items(std::slice::from_ref(&t.file), &mut c);
         assert!(!t.info.exists());
         fs::remove_dir_all(d).unwrap();
     }

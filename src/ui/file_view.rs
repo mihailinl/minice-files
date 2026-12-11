@@ -292,6 +292,9 @@ struct TouchPress {
     moved: bool,
 }
 
+/// Fitted two-line labels by (entry, width): the lines and their widths.
+type LabelCache = HashMap<(u32, u32), Vec<(String, f32)>>;
+
 struct State {
     phys: Physics,
     touch: Option<TouchPress>,
@@ -319,7 +322,7 @@ struct State {
     revealed: u64,
     visible: (usize, usize, u64),
     fitter: RefCell<Fitter>,
-    labels: RefCell<HashMap<(u32, u32), Vec<(String, f32)>>>,
+    labels: RefCell<LabelCache>,
     cursor: Option<Point>,
     last_sel: HashSet<u32>,
     traced: Cell<(bool, u64)>,

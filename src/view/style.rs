@@ -33,6 +33,7 @@ pub fn round<'a>(content: impl Into<Element<'a, Message>>, msg: Option<Message>,
 }
 
 /// A glyph button (back, forward, info toggle, toast controls).
+#[allow(clippy::too_many_arguments)] // the handoff's numbers per button; a builder would only rename them
 pub fn icon_button<'a>(d: &'static str, size: f32, stroke: f32, color: Color, msg: Option<Message>, w: f32, lit: Option<Color>, t: &Tokens) -> Element<'a, Message> {
     round(container(glyph::icon(d, size, stroke, color)).center(Length::Fill), msg, w, w, lit, t)
 }
