@@ -541,11 +541,7 @@ impl App {
         if e.is_dir() {
             self.open_dir(p, true);
         } else {
-            let opener = crate::opener::opener_for(&p, crate::opener::find_on_path);
-            if let Some(t) = crate::opener::busy_text(&opener, &p) {
-                self.toast(t);
-            }
-            spawn_io(&self.tx, move || crate::opener::open(&opener, &p), Message::Toast);
+            spawn_io(&self.tx, move || crate::opener::open(&p), Message::Toast);
         }
     }
 
