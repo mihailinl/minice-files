@@ -27,7 +27,8 @@ members = [
     "astra-whisper",
 ]
 EOF
-truncate -s 6800 "$a/Cargo.toml"
+# pad to the mockup's 6.8 KB with text (a preview shows the first lines)
+while [[ $(stat -c %s "$a/Cargo.toml") -lt 6750 ]]; do echo "# workspace notes: keep crates small and focused" >>"$a/Cargo.toml"; done
 truncate -s 152000 "$a/Cargo.lock"
 printf '# CLAUDE.md\n' >"$a/CLAUDE.md"
 printf 'msrv = "1.85"\n' >"$a/clippy.toml"
