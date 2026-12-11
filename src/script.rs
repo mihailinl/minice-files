@@ -27,19 +27,6 @@ impl App {
                     return Task::batch([window::screenshot(id).map(move |s| Message::Shot(name.clone(), s)), next(150)]);
                 }
             }
-            "cshot" => {
-                // the composited desktop from minice-comp (--dev-ipc): shadow, rounded clip, blur
-                let path = self.shots_dir.join(format!("{}.png", arg.first().unwrap_or(&"cshot")));
-                std::thread::spawn(move || {
-                    use std::io::Write;
-                    let sock = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default()).join("minice/comp.sock");
-                    if let Ok(mut s) = std::os::unix::net::UnixStream::connect(sock) {
-                        let _ = writeln!(s, "{{\"cmd\":\"screenshot\",\"path\":\"{}\"}}", path.display());
-                        std::thread::sleep(Duration::from_millis(400));
-                    }
-                });
-                return next(600);
-            }
             "cd" => {
                 let p = PathBuf::from(arg.join(" "));
                 self.open_dir(p, true);
