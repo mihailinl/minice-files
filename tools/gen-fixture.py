@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fixture trees for minice-files (screenshots, timing, stress). Writes ONLY under $HOME/buildfs/tmp/files-test-*.
 
-  gen-fixture.py <root> [--big N ...]
+  gen-fixture.py <root> [N ...]
     <root>/Home      a home-like tree: favourites, mixed kinds, real PNG photos (for thumbnails), long names
     <root>/big-N     N empty files with varied names/extensions (10000, 100000, ...)
     <root>/drop-src  1000 small files for the "drop 1,000 files" test

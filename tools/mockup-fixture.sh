@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The handoff mockup's folders as a real tree, for screenshots that compare with the design:
 #   ~/Projects/astra (12 folders, 5 files), ~/Downloads (9 files of the mockup's sizes, two real pictures).
+#   ROOT/copy-src: three sparse .tar files (3.4 GB) for the copy toast.
 # Writes ONLY under $HOME/buildfs/tmp/files-test-* (sizes come from sparse files: no disk space is used).
 #   tools/mockup-fixture.sh [ROOT]      default $HOME/buildfs/tmp/files-test-mockup; prints ROOT/home
 set -euo pipefail
@@ -59,4 +60,8 @@ touch -d "$y-12-02 10:00" "$d/kdeconnect-26.12.apk"; touch -d "$y-12-09 10:00" "
 touch -d "$y-12-09 13:30" "$d/Screenshot_20261209_133012.png"; touch -d "$y-12-07 10:00" "$d/sherpa-onnx-v1.12.20.tar.bz2"
 touch -d "today 12:40" "$d/wallpaper-aurora-2560x1440.jpg"
 touch -d "$y-12-10 10:00" "$a/Cargo.toml"
+# the copy toast's job (3.4 GB, sparse): copy-src/*.tar into ~/Storage
+mkdir -p "$root/copy-src" "$h/Storage"
+truncate -s 2100000000 "$root/copy-src/astra-backup.tar"; truncate -s 900000000 "$root/copy-src/models.tar"
+truncate -s 400000000 "$root/copy-src/voices.tar"
 echo "$h"
