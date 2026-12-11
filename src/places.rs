@@ -174,10 +174,17 @@ pub fn human_size(b: u64) -> String {
         v /= 1000.0;
         i += 1;
     }
-    if v < 10.0 {
-        format!("{v:.1} {}", U[i])
-    } else {
-        format!("{v:.0} {}", U[i])
+    // the mockup's "12.7 MB", "3.1 GB", "152 KB": one decimal below 100, none when it is 0
+    let s = if v < 100.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+    format!("{} {}", s.strip_suffix(".0").unwrap_or(&s), U[i])
+}
+
+/// Free space in the status bar: whole units ("99 GB free").
+pub fn human_size_round(b: u64) -> String {
+    let s = human_size(b);
+    match s.split_once(' ') {
+        Some((n, u)) if n.contains('.') => format!("{:.0} {u}", n.parse::<f64>().unwrap_or(0.0)),
+        _ => s,
     }
 }
 
@@ -216,5 +223,10 @@ mod tests {
         assert_eq!(human_size(999), "999 bytes");
         assert_eq!(human_size(1500), "1.5 KB");
         assert_eq!(human_size(25_000_000), "25 MB");
+        assert_eq!(human_size(12_700_000), "12.7 MB");
+        assert_eq!(human_size(3_100_000_000), "3.1 GB");
+        assert_eq!(human_size(152_000), "152 KB");
+        assert_eq!(human_size_round(99_400_000_000), "99 GB");
+        assert_eq!(human_size_round(500), "500 bytes");
     }
 }

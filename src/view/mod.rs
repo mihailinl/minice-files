@@ -26,8 +26,7 @@ impl App {
         if info_v > 0.001 && (self.info_shown() || self.motion.info.target() == 0.0) {
             body = body.push(info_panel::view(self, info_v));
         }
-        let pad_right = if info_v > 0.001 { 0.0 } else { BODY_PAD };
-        let body = container(body).padding(Padding { top: 0.0, right: pad_right, bottom: BODY_PAD, left: 0.0 });
+        let body = container(body).padding(Padding { top: 0.0, right: BODY_PAD, bottom: BODY_PAD, left: 0.0 });
         let main = column![
             frame::drag_region(header::view(self), Message::DragWindow, Message::ToggleMaximize, Some(Message::WindowMenu)),
             frame::drag_region(header::tabs(self), Message::DragWindow, Message::ToggleMaximize, Some(Message::WindowMenu)),
@@ -42,7 +41,7 @@ impl App {
     /// The right edge of the content pane (window x): where the toast and menus keep clear of the panel.
     pub fn pane_right(&self) -> f32 {
         if self.info_shown() {
-            self.win_size.width - INFO_W
+            self.win_size.width - BODY_PAD - INFO_W
         } else {
             self.win_size.width - BODY_PAD
         }

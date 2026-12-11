@@ -632,6 +632,13 @@ impl App {
     // ---- update ---------------------------------------------------------------------------------------
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        let t = self.update_inner(msg);
+        // whatever changed the selection (clicks, keys, scripts, a finished job), the panel follows it
+        self.refresh_info();
+        t
+    }
+
+    fn update_inner(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::WindowId(id) => {
                 self.window = id;
@@ -1035,12 +1042,6 @@ impl App {
     }
 
     fn on_view(&mut self, ev: ViewEvent) -> Task<Message> {
-        let t = self.on_view_inner(ev);
-        self.refresh_info();
-        t
-    }
-
-    fn on_view_inner(&mut self, ev: ViewEvent) -> Task<Message> {
         let had_menu = self.context.is_some();
         if !matches!(ev, ViewEvent::Visible { .. } | ViewEvent::Context { .. }) {
             self.close_menus();

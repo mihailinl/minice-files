@@ -2,7 +2,7 @@
 //! ("N folders, M files · X selected", free space, the tile size slider).
 use super::style::{bg, label};
 use crate::app::{App, Message};
-use crate::places::human_size;
+use crate::places::human_size_round;
 use crate::ui::file_view::{self, tile_for_zoom, Mode};
 use crate::ui::{PANE_R, STATUS_H};
 use iced::widget::{column, container, row, slider, stack, Space};
@@ -72,7 +72,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     });
     let mut bar = row![label(s, 12.0, t.muted).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
     if let Some(f) = app.free_space {
-        bar = bar.push(label(format!("{} free", human_size(f)), 12.0, t.muted));
+        bar = bar.push(label(format!("{} free", human_size_round(f)), 12.0, t.muted));
     }
     if app.mode == Mode::Grid {
         bar = bar.push(glyph::icon(glyph::ZOOM_SMALL, 14.0, 1.6, t.muted)).push(zoom);

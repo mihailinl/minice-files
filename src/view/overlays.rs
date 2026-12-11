@@ -314,7 +314,7 @@ mod tests {
     fn progress_line() {
         let gb = 1_000_000_000;
         assert_eq!(progress_text(1_200_000_000, 3_400_000_000, 1, 3, Duration::from_secs(26), false), "1.2 GB of 3.4 GB \u{b7} 48 s left");
-        assert_eq!(progress_text(gb, 10 * gb, 0, 1, Duration::from_secs(60), false), "1.0 GB of 10 GB \u{b7} 9 min left");
+        assert_eq!(progress_text(gb, 10 * gb, 0, 1, Duration::from_secs(60), false), "1 GB of 10 GB \u{b7} 9 min left");
         assert_eq!(progress_text(0, 0, 0, 0, Duration::ZERO, true), "Preparing\u{2026}");
         assert_eq!(progress_text(0, 0, 2, 5, Duration::ZERO, false), "2 of 5 items");
     }

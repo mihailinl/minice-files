@@ -29,6 +29,9 @@ impl Kind {
         }
         let ext = ext_of(name).map(|e| e.to_ascii_uppercase());
         let e = ext.as_deref().unwrap_or("");
+        if is_3d_model(e) {
+            return format!("{e} model");
+        }
         match self {
             Kind::Folder => "Folder".into(),
             Kind::Image => format!("{e} image").trim_start().into(),
@@ -64,6 +67,11 @@ impl Kind {
             }
         }
     }
+}
+
+/// 3D model formats (by upper-case extension), whatever their content looks like to the mime database.
+pub fn is_3d_model(ext_upper: &str) -> bool {
+    matches!(ext_upper, "VRM" | "GLB" | "GLTF" | "OBJ" | "FBX" | "BLEND" | "STL" | "3MF")
 }
 
 fn code_label(e: &str) -> String {

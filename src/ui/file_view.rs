@@ -189,7 +189,8 @@ impl Geom {
     }
 }
 
-/// List columns (window x of each column's left edge): Name 50 %, Size 14 %, Modified 22 %, Kind 14 %.
+/// List columns (window x of each column's left edge). The mockup asks for Name 50 %, Size 14 %, Modified 22 %,
+/// Kind 14 %, but its browser table widens Kind to fit "Android package": these are the widths it ends up with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Columns {
     pub name: f32,
@@ -202,9 +203,9 @@ pub struct Columns {
 pub fn columns(b: Rectangle) -> Columns {
     let w = b.width;
     let name = b.x;
-    let size = name + (w * 0.50).round();
-    let modified = size + (w * 0.14).round();
-    let kind = modified + (w * 0.22).round();
+    let size = name + (w * 0.46).round();
+    let modified = size + (w * 0.15).round();
+    let kind = modified + (w * 0.20).round();
     Columns { name, size, modified, kind, end: b.x + w }
 }
 
@@ -1142,7 +1143,7 @@ mod tests {
         assert_eq!(tile_for_zoom(0.5), TILE);
         assert_eq!((tile_for_zoom(0.0), tile_for_zoom(1.0)), (48.0, 96.0));
         let c = columns(Rectangle { x: 0.0, y: 0.0, width: 1000.0, height: 10.0 });
-        assert_eq!((c.size, c.modified, c.kind), (500.0, 640.0, 860.0));
+        assert_eq!((c.size, c.modified, c.kind), (460.0, 610.0, 810.0));
     }
 
     #[test]

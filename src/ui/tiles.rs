@@ -24,6 +24,9 @@ pub fn tile(kind: Kind, name: &str, is_dir: bool, special: Special) -> (&'static
         return ("honey", special_glyph(special));
     }
     let ext = crate::kind::ext_of(name).map(|e| e.to_ascii_lowercase());
+    if crate::kind::is_3d_model(&ext.as_deref().unwrap_or("").to_ascii_uppercase()) {
+        return ("lavender", g::CUBE);
+    }
     match kind {
         Kind::Folder => ("honey", g::FOLDER),
         Kind::Code => ("mint", g::CODE),
@@ -36,10 +39,7 @@ pub fn tile(kind: Kind, name: &str, is_dir: bool, special: Special) -> (&'static
         Kind::Audio => ("lavender", g::MUSIC),
         Kind::Executable => ("matcha", g::TERMINAL),
         Kind::Font => ("silver", g::DOC),
-        Kind::Text | Kind::Document | Kind::Generic => match ext.as_deref() {
-            Some("vrm" | "glb" | "gltf" | "obj" | "fbx" | "blend" | "stl" | "3mf") => ("lavender", g::CUBE),
-            _ => ("silver", g::DOC),
-        },
+        Kind::Text | Kind::Document | Kind::Generic => ("silver", g::DOC),
     }
 }
 
@@ -102,6 +102,8 @@ mod tests {
         assert_eq!(tile(Kind::Archive, "kdeconnect.apk", false, Special::None), ("matcha", g::CUBE));
         assert_eq!(tile(Kind::Disk, "cachyos.iso", false, Special::None), ("cocoa", g::DISC));
         assert_eq!(tile(Kind::Generic, "astra_v3.vrm", false, Special::None), ("lavender", g::CUBE));
+        assert_eq!(tile(Kind::Text, "scene.blend", false, Special::None), ("lavender", g::CUBE));
+        assert_eq!(Kind::Text.label_for("astra_v3.vrm", false), "VRM model");
         assert_eq!(tile(Kind::Text, "README.md", false, Special::None), ("silver", g::DOC));
     }
 }
