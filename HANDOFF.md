@@ -18,10 +18,11 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
   installed system-wide here and loaded in every session) strokes a 1 px opaque black outline on every normal window.
   `minice_glass::kwin_effects::keep_own_frame(APP_ID)` adds the app id to its kwinrc `[Round-Corners] Exclusions`.
   Proof: `docs/screenshots/edge-corner-fixed.png` (400 % crop at 125 %); without the call the edge pixels are 0,0,0.
+- Live palette with Files itself (was item 2): `tools/vfiles.sh files --live-config`, then `minice-theme set --palette
+  ember --accent mint` in the session: the same process repaints from Aurora/auto to Ember/mint
+  (`docs/screenshots/live-palette.png`, before | after).
 
 ## Left, in priority order
-2. Live palette change proven only with `examples/demo.rs`; repeat with Files: `tools/vfiles.sh files --live-config`,
-   then `vplasma.sh exec files -- ~/dev/minice-desktop/bin/minice-theme set --palette ember --accent mint`.
 3. README.md of minice-files is still the old MiniceOS text: rewrite (screenshots, build, install, architecture
    map: view/{header,sidebar,pane,info_panel,overlays,style}.rs, ui/{file_view,tiles,progress}.rs, tabs.rs,
    info.rs, keys.rs, script.rs, engine unchanged). `minice-files.desktop`: drop "(MiniceOS)", add install steps
