@@ -58,6 +58,7 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
 cargo build --release
 tools/vfiles.sh files [--breeze] [--layout XIA/M] [--live-config] -- [DIR] [--script FILE]
 tools/session-shot.sh files NAME SCRIPT [vfiles args]  # one state -> ~/buildfs/tmp/files-shots/NAME.png
+tools/readme-shots.sh files [NAME...]                  # the README's screenshots -> docs/screenshots/
 tools/vrun.sh files files stop                         # stop by PID; never pkill
 ~/dev/minice-desktop/tools/vplasma.sh stop files
 ```
