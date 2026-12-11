@@ -7,6 +7,7 @@
 //! - "Replace" moves the old item to the Trash first, so it can be recovered;
 //! - symlinks are never followed when deleting, trashing, moving or copying (a link is copied as a link);
 //! - a partial copy (error or cancel) removes only the file this job created.
+pub mod archive;
 pub mod fsops;
 pub mod jobs;
 pub mod naming;
@@ -34,8 +35,10 @@ pub struct Answer {
 
 #[derive(Clone, Debug)]
 pub struct Conflict {
+    #[allow(dead_code)] // kept for logs and a future "compare" view
     pub src: PathBuf,
     pub dst: PathBuf,
+    #[allow(dead_code)]
     pub src_is_dir: bool,
     pub dst_is_dir: bool,
     /// Items still waiting after this one (the dialog shows "apply to all" only when > 0).
@@ -80,6 +83,8 @@ pub type Resolver = Box<dyn FnMut(&Conflict) -> Answer + Send>;
 /// Per-job context: cancel flag, progress, conflict resolver, trash, and test hooks.
 pub struct Ctx {
     pub cancel: Arc<AtomicBool>,
+    /// The copy toast's pause: the job waits at its next check while this is set (cancel still ends it).
+    pub pause: Arc<AtomicBool>,
     pub progress: Arc<Progress>,
     resolve: Resolver,
     /// An "apply to all" answer, remembered for the rest of the job.
@@ -95,6 +100,7 @@ impl Ctx {
     pub fn new(trash: trash::Trash, resolve: Resolver) -> Self {
         Self {
             cancel: Arc::default(),
+            pause: Arc::default(),
             progress: Arc::default(),
             resolve,
             sticky: None,
@@ -103,7 +109,11 @@ impl Ctx {
             throttle: std::env::var("MINICE_FILES_THROTTLE_MS").ok().and_then(|v| v.parse().ok()).map(std::time::Duration::from_millis),
         }
     }
+    /// Checked per chunk and per item: waits here while paused, then says whether the job was cancelled.
     pub fn cancelled(&self) -> bool {
+        while self.pause.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         self.cancel.load(Ordering::Relaxed)
     }
     fn ask(&mut self, c: &Conflict) -> Choice {

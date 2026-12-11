@@ -18,6 +18,8 @@ pub enum JobKind {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     Undo(Undo),
+    /// Compress the items into one archive next to them (`zip`, else `tar.gz`).
+    Compress(Vec<PathBuf>),
 }
 
 impl JobKind {
@@ -37,6 +39,7 @@ impl JobKind {
             JobKind::Trash(v) => format!("Moving {} to the Trash", n(v)),
             JobKind::Delete(v) => format!("Deleting {}", n(v)),
             JobKind::Undo(u) => u.label().to_string(),
+            JobKind::Compress(v) => format!("Compressing {}", n(v)),
         }
     }
 }
@@ -53,7 +56,10 @@ pub struct Job {
     pub title: String,
     pub progress: Arc<Progress>,
     pub cancel: Arc<AtomicBool>,
+    pub pause: Arc<AtomicBool>,
     pub started: Instant,
+    /// copies and moves show the progress toast; quick jobs (trash, rename, undo) do not
+    pub kind: &'static str,
 }
 
 /// Start a job thread. `sink` is called from the job thread.
@@ -75,7 +81,13 @@ pub fn spawn(id: u64, kind: JobKind, trash: Trash, sink: impl Fn(JobEvent) + Sen
     });
     let mut ctx = Ctx::new(trash, resolver);
     ctx.cancel = cancel.clone();
-    let job = Job { id, title: kind.title(), progress: ctx.progress.clone(), cancel, started: Instant::now() };
+    let tag = match &kind {
+        JobKind::Copy { .. } | JobKind::Duplicate(_) => "copy",
+        JobKind::Move { .. } | JobKind::Drop { .. } => "move",
+        JobKind::Compress(_) => "compress",
+        _ => "other",
+    };
+    let job = Job { id, title: kind.title(), progress: ctx.progress.clone(), cancel, pause: ctx.pause.clone(), started: Instant::now(), kind: tag };
     std::thread::Builder::new()
         .name(format!("job-{id}"))
         .spawn(move || {
@@ -87,6 +99,7 @@ pub fn spawn(id: u64, kind: JobKind, trash: Trash, sink: impl Fn(JobEvent) + Sen
                 JobKind::Trash(v) => fsops::trash_items(v, &mut ctx),
                 JobKind::Delete(v) => fsops::delete_items(v, &mut ctx),
                 JobKind::Undo(u) => fsops::undo(u, &mut ctx),
+                JobKind::Compress(v) => super::archive::compress(v, &mut ctx),
             };
             sink(JobEvent::Finished { job: id, report });
         })
@@ -124,6 +137,30 @@ mod tests {
             e => panic!("{e:?}"),
         }
         assert_eq!(std::fs::read_to_string(d.join("dst/a")).unwrap(), "old");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn pause_holds_the_job_at_its_next_check() {
+        let d = tempdir("jobpause");
+        let ctx = Ctx::new(Trash::at(d.join(".trash")), Box::new(|_: &Conflict| Answer { choice: Choice::Skip, apply_to_all: false }));
+        ctx.pause.store(true, Ordering::Relaxed);
+        let p = ctx.pause.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            p.store(false, Ordering::Relaxed);
+        });
+        let t0 = Instant::now();
+        assert!(!ctx.cancelled());
+        assert!(t0.elapsed() >= Duration::from_millis(140), "waited while paused");
+        // cancel ends a pause at once
+        ctx.pause.store(true, Ordering::Relaxed);
+        let c = ctx.cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            c.store(true, Ordering::Relaxed);
+        });
+        assert!(ctx.cancelled());
         std::fs::remove_dir_all(d).unwrap();
     }
 
