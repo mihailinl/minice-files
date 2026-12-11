@@ -13,11 +13,13 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
 - Tabs with own history, sidebar Places/Devices/Network/Trash, search, sort by list headers, zoom slider, info
   panel (preview, git branch, Open/Open with via portal/Terminal), compress, pause, rename, DnD, undo, dialogs.
 
+## Done since
+- Edge line (was item 1): not ours. The third-party KWin effect KDE Rounded Corners (`kwin4_effect_shapecorners`,
+  installed system-wide here and loaded in every session) strokes a 1 px opaque black outline on every normal window.
+  `minice_glass::kwin_effects::keep_own_frame(APP_ID)` adds the app id to its kwinrc `[Round-Corners] Exclusions`.
+  Proof: `docs/screenshots/edge-corner-fixed.png` (400 % crop at 125 %); without the call the edge pixels are 0,0,0.
+
 ## Left, in priority order
-1. **Bug: 1 px opaque black line on every window edge** (outermost physical pixel, also in the glass demo, also with
-   `MINICE_GLASS_NO_SHADOW=1` and without blur, at 125 %). Suspect fractional-scale buffer/viewport size vs. the
-   frame's rounded rect in `minice-glass/src/frame.rs:GlassFrame::draw` or winit's surface size; compare at
-   `MINICE_VPLASMA_SCALE=1`. Sample with `magick shot.png -format '%[pixel:p{X,Y}]' info:`.
 2. Live palette change proven only with `examples/demo.rs`; repeat with Files: `tools/vfiles.sh files --live-config`,
    then `vplasma.sh exec files -- ~/dev/minice-desktop/bin/minice-theme set --palette ember --accent mint`.
 3. README.md of minice-files is still the old MiniceOS text: rewrite (screenshots, build, install, architecture
