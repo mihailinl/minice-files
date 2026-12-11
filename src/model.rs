@@ -283,9 +283,6 @@ impl Listing {
         v.into_iter().map(|i| self.path_of(i)).collect()
     }
 
-    pub fn visible_count(&self) -> usize {
-        self.order.len()
-    }
 }
 
 pub fn sorted_order(entries: &[Entry], sort: Sort, show_hidden: bool, filter: &str) -> Vec<u32> {
@@ -332,13 +329,13 @@ mod tests {
     fn hidden_filter_and_live_changes() {
         let mut l = Listing::new("/x".into(), 1, Sort { key: SortKey::Size, ascending: true, folders_first: false }, false);
         l.append(vec![e(".h", false, 1, 0), e("a", false, 10, 0), e("b", false, 20, 0)]);
-        assert_eq!(l.visible_count(), 2);
+        assert_eq!(l.order.len(), 2);
         assert_eq!(l.entry(l.order[0]).name.as_ref(), "b", "size sorts biggest first");
         l.show_hidden = true;
         l.refilter();
-        assert_eq!(l.visible_count(), 3);
+        assert_eq!(l.order.len(), 3);
         l.set_filter("A");
-        assert_eq!(l.visible_count(), 1);
+        assert_eq!(l.order.len(), 1);
         l.set_filter("");
         l.selected.insert(l.index_of_name("a").unwrap());
         let removed: HashSet<Box<str>> = ["a".into()].into_iter().collect();

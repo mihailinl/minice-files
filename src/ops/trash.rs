@@ -2,7 +2,9 @@
 //! filesystem, `$topdir/.Trash/$uid` (admin-made, sticky) or `$topdir/.Trash-$uid` on other volumes.
 //! The info file is created first with O_EXCL, which reserves the name; then the item is renamed into
 //! `files/` (never copied, so trashing is instant and atomic; symlinks are moved as links).
-use percent_encoding::{percent_decode_str, percent_encode, AsciiSet, CONTROLS};
+#[cfg(test)]
+use percent_encoding::percent_decode_str;
+use percent_encoding::{percent_encode, AsciiSet, CONTROLS};
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::fs::{self, OpenOptions};
@@ -39,6 +41,7 @@ impl Trash {
         Self { home: data.join("Trash"), allow_topdir: true }
     }
 
+    #[cfg(test)]
     pub fn at(home: PathBuf) -> Self {
         Self { home, allow_topdir: false }
     }
@@ -115,6 +118,7 @@ impl Trash {
 }
 
 /// Parse a .trashinfo file into the original path (absolute; relative ones are joined to `topdir`).
+#[cfg(test)]
 pub fn read_info(info: &Path, topdir: &Path) -> Option<PathBuf> {
     let s = fs::read_to_string(info).ok()?;
     let line = s.lines().find_map(|l| l.strip_prefix("Path="))?;
