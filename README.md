@@ -1,79 +1,117 @@
-# minice-files
+# Minice Files
 
-The MiniceOS file manager: Finder-like (macOS 26/27 layout, our own art), fast, and safe with real files. Runs in
-MiniceOS and natively on KDE (`make files` at the repo root, `make install-files` into `~/.local`).
+A fast file manager for the Linux desktop, in the Minice glass style: a translucent, blurred window that takes its
+colours, accent and window-button layout from your desktop and follows them live. Written in Rust with
+[iced](https://iced.rs) 0.14 and the software renderer (about 25 MB of memory), on Wayland. MIT licensed.
 
-![icons](docs/screenshots/03-selection.png)
+![Grid view with the information panel](docs/screenshots/grid.png)
 
-## Design
-- **Window**: client-side decorations. Full-height translucent sidebar (0.70 alpha: the compositor's alpha-masked blur
-  in MiniceOS; on KDE blur behind the sidebar only, through `ext_background_effect_v1` or `org_kde_kwin_blur`; solid
-  when the compositor offers neither), traffic lights in the toolbar row, back/forward capsule,
-  semibold title, view switcher, sort menu, search capsule. Toolbar and status line are bars with their own backdrop
-  over the content; a hairline under the toolbar appears once icons scroll under it. Outside MiniceOS KWin draws the
-  window shadow (`org_kde_kwin_shadow`, tiles from `minice_ui::window_fx`); the window geometry stays the surface.
-  "MiniceOS" means our Wayland display is the one in `$XDG_RUNTIME_DIR/minice/wayland-display` (contract, IPC). Window radius 16 (contract, "Client-side decorations");
-  inner shapes follow the concentric rule (capsule radius = half height, segment 15 - 3 = 12, menu items 10 - 5 = 5).
-  Selection backings use continuous corners (`minice_ui::squircle`).
-- **Views**: Icons (64 px, two-line labels: rounded backing behind the icon, accent capsule behind the label) and
-  List (Name / Date Modified / Size / Kind, sortable headers, 24 px rows, joined accent pills). Hover and selection
-  animate with springs; a view switch crossfades (180 ms); scrolling uses minice-ui's spring/momentum physics.
-- **Icons**: `assets/gen-icons.py` (folders incl. special-folder glyphs and a drop-target state, document kinds,
-  disk, monochrome symbols). Images get real thumbnails that fade in.
+| | |
+|---|---|
+| ![List view](docs/screenshots/list.png) | ![Context menu and a copy in progress](docs/screenshots/menu.png) |
+| List view, sortable on every column | Context menu and a copy you can pause or cancel |
+| ![Breeze Dark](docs/screenshots/breeze.png) | ![Window buttons as circles](docs/screenshots/circles.png) |
+| Stock Plasma, Breeze Dark colours | macOS-style window buttons on the left |
 
-## Architecture (`src/`)
-- `ui/file_view.rs`: ONE widget that lays out and draws only visible rows/cells, with its own scroll physics; it
-  reports intent (`ViewEvent`) and publishes its geometry for hit tests (drops, rename field).
-- `model.rs`: entries in arrival order + a sorted `base` and filtered `order` of indices; batches merge in O(n),
-  live changes are incremental (no re-sort of 100k entries); big re-sorts run on a worker.
-- `lister.rs`: listing streams from a thread (first batch after 48 entries or 4 ms); inotify (`notify`) coalesced
-  for 150 ms on the watcher thread, which also stats the changed names.
-- `ops/`: copy (FICLONE reflink, then `copy_file_range`, then read/write; O_EXCL), move (`renameat2` NOREPLACE, or
-  copy + verify + delete across filesystems), freedesktop Trash with restore, permanent delete, rename, new folder,
-  duplicate, undo. `jobs.rs` runs each job on its own thread: progress in atomics (the UI polls at 10 Hz), conflicts
-  come back as questions with a reply channel.
-- `thumbs.rs`: freedesktop thumbnail cache (`~/.cache/thumbnails/normal`, shared with KDE), low-priority pool whose
-  queue is replaced by what is visible (scrolled-away work is dropped), fail markers, decoder panics caught.
-- `kind.rs`: extension (built-in table + shared-mime-info `globs2`) then content magic (`infer`).
-- minice-ui additions: `squircle`, `text_fit` (cached glyph advances, middle ellipsis, two-line labels), `csd`
-  (traffic lights, resize frame), `dnd` (Wayland drag and drop + file clipboard on iced's own connection).
-- **No filesystem call on the UI thread**: listing, watching, stat, trash, rename, new folder, free space, places,
-  thumbnails and `xdg-open` all run on worker threads.
+## What it does
 
-## Safety
-- Nothing is overwritten silently: new files use O_EXCL, renames RENAME_NOREPLACE; clashes ask Replace / Keep both /
-  Skip / Stop with "apply to all". **Replace moves the old item to the Trash.**
-- Delete moves to the Trash (undoable with Ctrl+Z); permanent delete only with Shift+Delete and a confirmation.
-- Symlinks are never followed on delete, trash, move or copy (a link is copied as a link).
-- A cancelled or failed copy removes only what the job created; a cross-device move deletes the source only after
-  the copy is verified (item count and bytes match).
-- Tests and tools only touch `$HOME/buildfs/tmp/files-test-*` (enforced by the scripts).
+- **Grid and list views** of very large folders (100,000 entries scroll at the display's rate), with thumbnails from
+  the shared freedesktop cache, a zoom slider for tile size, sorting on every list column, folders first.
+- **Tabs**, each with its own back/forward history; a sidebar with Places, Devices (usage meter), Network and Trash.
+- **Information panel**: a preview (picture, the first lines of a text file, or the folder's tile), size or item
+  count, dimensions, modification date, the Git branch and changed-file count of a repository, and Open / Open with /
+  Terminal.
+- **File operations** that never lose data: copy, move, rename, duplicate, new folder, compress, Trash with undo,
+  permanent delete only after asking. Copies run in the background with progress, pause and cancel; name clashes ask
+  Replace / Keep both / Skip.
+- **Drag and drop** inside the window, from other apps, and out to other apps; copy and cut share files with
+  Dolphin and Nautilus through the clipboard.
+- **Search** filters the current folder as you type.
+- **"Show in folder"** for other apps: Files implements the freedesktop `org.freedesktop.FileManager1` D-Bus interface
+  (`ShowFolders`, `ShowItems`, `ShowItemProperties`).
+- **Follows the desktop**: the Minice theme, KDE colour schemes and accent, the portal's light/dark and high contrast
+  settings, the window-button layout of KWin or GNOME, and reduced motion. Changes apply without a restart.
 
-## Measured (headless KWin + nested minice-comp, release; `tools/perf.sh`, `docs/perf-*.json`)
-| | tiny-skia (default) | wgpu |
-|---|---|---|
-| PSS idle / 100k folder | 22.7 / 35.4 MB | 111 / 124 MB |
-| Scroll 100k, fling | 60 fps, p95 16.8 ms, UI 5.9 ms CPU/frame | 60 fps, 0.46 ms CPU/frame |
-| Scroll during a 1,000-file copy | 60 fps, max 17.3 ms | 60 fps |
-| First paint after navigating, 10k / 100k | < 1 ms after the first batch; listing done 17 / 120-250 ms | same |
+Keyboard: arrows move (Shift extends), Enter opens, Alt+Enter properties, Backspace or Alt+Left back, Alt+Right
+forward, Alt+Up parent folder, F2 rename, Delete moves to the Trash (Shift+Delete deletes for good), Ctrl+C / X / V,
+Ctrl+Z undo, Ctrl+A all, Ctrl+D duplicate, Ctrl+Shift+N new folder, Ctrl+F search, Ctrl+T / Ctrl+W tabs, Ctrl+I the
+information panel, Ctrl+H hidden files, Ctrl+1 / Ctrl+2 grid / list, F5 reload; typing a name jumps to it.
 
-First frame 28-33 ms after launch (no session bus; on KDE the portal adds about 2 ms). tiny-skia is the default by
-measurement (memory); `ICED_BACKEND=wgpu` overrides. On 144 Hz+ displays wgpu has more headroom.
+## Requirements
 
-## Drag and drop
-(a) in-app, onto folders and sidebar places, Ctrl copies, default move on the same filesystem / copy across;
-(b) drops from other apps (`text/uri-list`); (c) drags out: an in-app drag that leaves the window becomes a Wayland
-drag (`minice_ui::dnd`, using the still-held press serial). `tools/dnd-test.sh` proves all three between two windows.
-Copy/cut put files on the clipboard in Dolphin/Nautilus formats.
+- A Wayland session. Blur needs a compositor with `ext-background-effect-v1` or KWin; elsewhere the window is opaque.
+  The window shadow needs KWin.
+- A recent stable Rust to build; at run time `xdg-open` (opening files), the XDG desktop portal (Open with), and `zip`
+  or `tar` (Compress).
 
-## Tools
-`tools/gen-fixture.py`, `tools/kwin-run.sh` (headless KWin, private bus and runtime dir; `COMP=` nests
-minice-comp, `SCALE=` sets the output scale), `tools/kde-scene.sh` (inside kwin-run: a striped wallpaper, the app, a
-KWin screenshot with blur and shadow via spectacle), `tools/shots.sh`, `tools/perf.sh`, `tools/dnd-test.sh`. Env: `MINICE_FILES_TRACE=1` (timings),
-`MINICE_SCROLL_TRACE=<file>`, `MINICE_FILES_THROTTLE_MS` (slow copies for tests).
+## Build and install
+
+Files uses the shared kit [minice-glass](../minice-glass) by path, so check both out side by side:
+
+```sh
+git clone <minice-glass>  minice-glass
+git clone <minice-files>  minice-files
+cd minice-files
+cargo build --release          # target/release/minice-files
+./install.sh                   # builds, then installs for your user only
+```
+
+`install.sh` puts the program in `~/.local/bin/minice-files`, the launcher in
+`~/.local/share/applications/minice-files.desktop` and the icon in
+`~/.local/share/icons/hicolor/scalable/apps/minice-files.svg`. Nothing outside your home folder, no `sudo`.
+
+`./install.sh --default` also makes Files your file manager: folders open in it, and other apps' "Show in folder"
+reaches it (a D-Bus service file in `~/.local/share/dbus-1/services`). `./uninstall.sh` removes everything
+`install.sh` installed and gives folders back to the file manager you had before.
+
+Run it with `minice-files [FOLDER | FILE | file:// URI]`; `--select FILE` (repeatable) opens FILE's folder with it
+selected, as does naming a file instead of a folder.
+
+## Safety with your files
+
+- Nothing is overwritten silently: new files are created with `O_EXCL`, renames with `RENAME_NOREPLACE`; a clash asks
+  Replace / Keep both / Skip / Stop, with "apply to all". **Replace moves the old item to the Trash.**
+- Delete moves to the Trash (freedesktop spec, shared with KDE and GNOME) and can be undone with Ctrl+Z; deleting for
+  good needs Shift+Delete and a confirmation.
+- Symbolic links are never followed on delete, trash, move or copy (a link is copied as a link).
+- A cancelled or failed copy removes only what it created; a move across file systems deletes the source only after
+  the copy is verified.
+- No file system call runs on the UI thread, so a slow disk or network share never freezes the window.
+
+## Architecture
+
+`src/` (the binary crate):
+
+| Where | What |
+|---|---|
+| `main.rs` | Command line, window settings, the app id |
+| `app.rs` | Application state and `update`: navigation, selection, jobs, menus; every file system call goes to a worker |
+| `view/` | The window, one file per part: `header.rs` (title bar, location, search, tabs row), `sidebar.rs`, `pane.rs` (content pane and status bar), `info_panel.rs`, `overlays.rs` (rename field, context menu, dialogs, toast), `style.rs` (shared buttons and labels) |
+| `ui/` | Custom widgets: `file_view.rs` (one virtualised widget for grid and list, its own scroll physics), `tiles.rs` (what a file looks like), `progress.rs` (the copy bar) |
+| `tabs.rs`, `keys.rs`, `info.rs` | Tabs and their history; the keyboard; the information panel's data |
+| `filemanager1.rs` | `org.freedesktop.FileManager1` on D-Bus ("Show in folder") |
+| `model.rs`, `lister.rs` | The folder model (sorted, filtered indices; incremental updates); listing streamed from worker threads, watched with inotify |
+| `ops/` | Copy, move, trash, delete, rename, new folder, duplicate, compress, undo; `jobs.rs` runs each on its own thread |
+| `thumbs.rs`, `kind.rs`, `places.rs` | Thumbnails (freedesktop cache), file kinds (extension, shared-mime-info, content), sidebar places and devices |
+| `dnd.rs`, `opener.rs` | Wayland drag and drop and the file clipboard; opening files, Open with, a terminal |
+| `script.rs` | Scripted runs for screenshots and measurements (`--script FILE`) |
+
+[minice-glass](../minice-glass) holds what the Minice apps share: reading the desktop's theme live, the colour
+tokens, the glass window frame and title bar, blur and shadow, motion, fonts and glyphs. It also vendors two patched
+crates (a softbuffer that keeps the alpha channel, tiny-skia rendering fixes); `Cargo.toml` applies them.
+
+## Development
+
+- `cargo test` runs the unit tests; the file operation tests work in `$TMPDIR/files-test-*` only.
+- `tools/vfiles.sh`, `tools/session-shot.sh` and `tools/readme-shots.sh` run Files in an isolated headless Plasma
+  session (`vplasma.sh` from minice-desktop) and take compositor screenshots; `tools/mockup-fixture.sh` and
+  `tools/gen-fixture.py` build test folders. All of them write only under `~/buildfs/tmp/files-test-*`.
+- Environment: `MINICE_GLASS=0` (opaque window), `MINICE_BUTTONS=minice|circles`, `MINICE_REDUCED_MOTION=1`,
+  `MINICE_FILES_TRACE=1` (timings), `MINICE_FILES_THROTTLE_MS` (slow copies), `MINICE_FILES_NO_DBUS=1` (do not take
+  the FileManager1 name), `ICED_BACKEND=wgpu` (GPU renderer instead of tiny-skia).
 
 ## Limits
-- Columns (Miller) view, spring-loaded folders, recursive search, "Open With", a drag icon for drag-out are missing.
-- In MiniceOS there is no `xdg-open`/`shared-mime-info` in the image: opening files shows a notice; kinds use the
-  built-in table.
-- Outside MiniceOS the shadow needs KWin (GNOME and others: no shadow).
+
+- Not designed yet: the light palette works but is untuned; Properties opens the information panel.
+- No column (Miller) view, recursive search or spring-loaded folders.
+- GNOME and other compositors without KWin's shadow protocol draw no window shadow.

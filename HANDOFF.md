@@ -1,7 +1,7 @@
 # Minice Files: handoff (2026-12-11)
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = fa0fb80; API in its README).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 76, glass 45, all green.
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 81, glass 48, all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -27,15 +27,23 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
   `--live-config`, an in-app `shot` 60 ms after `cd`: every item is already in place; without it the last ones are
   still fading in (`docs/screenshots/reduced-motion.png`, motion on | off).
 - Clippy clean in both repos (was item 7), `--all-targets`.
+- README for the public (was item 3): screenshots regenerated with `tools/readme-shots.sh files`, build, install,
+  architecture map; `install.sh [--default]` / `uninstall.sh` (user-level), `assets/minice-files.svg`, LICENSE.
+- MiniceOS leftovers (was item 4): the minice-comp harness tools and the `cshot` script command deleted;
+  opener.rs's apk installer / bridge paths removed (xdg-open only).
+- Show in folder: `src/filemanager1.rs` serves org.freedesktop.FileManager1 while Files runs (never takes the name
+  from another file manager); `--service` for D-Bus activation (`install.sh --default` writes the service file);
+  `--select FILE`; a FILE as the location selects it. Checked in the session with busctl
+  (`docs/screenshots/show-items.png`) and through activation.
 
 ## Left, in priority order
-3. README.md of minice-files is still the old MiniceOS text: rewrite (screenshots, build, install, architecture
-   map: view/{header,sidebar,pane,info_panel,overlays,style}.rs, ui/{file_view,tiles,progress}.rs, tabs.rs,
-   info.rs, keys.rs, script.rs, engine unchanged). `minice-files.desktop`: drop "(MiniceOS)", add install steps
-   (`cargo build --release`, copy to ~/.local/bin and ~/.local/share/applications, icon).
-4. Stale tools from MiniceOS: `tools/{kwin-run,kde-scene,shots,perf,dnd-test,overlay-test}.sh` reference
-   minice-comp / old UI; port or delete. `opener.rs` still has MiniceOS bridge/apk paths (harmless).
-8. Not designed (§6), left as is: light palette (Pearl works, untuned), small windows (info panel hides < 940 px,
+1. FileManager1 ignores the caller's `startup_id` (an XDG activation token): winit cannot activate an existing window
+   with a foreign token, so a running Files is raised with `window::gain_focus` only (KWin may just flash it).
+2. minice-monitor should call `minice_glass::kwin_effects::keep_own_frame("org.minice.Monitor")` at start (its
+   window gets the same black outline while KDE Rounded Corners is loaded).
+3. The drag-and-drop end-to-end test went with the minice-comp harness; a vplasma port (vinput.sh drags between two
+   windows) would bring it back.
+4. Not designed (§6), left as is: light palette (Pearl works, untuned), small windows (info panel hides < 940 px,
    min 720×420), Properties = opens the info panel.
 
 ## Differs from the design (on purpose)
