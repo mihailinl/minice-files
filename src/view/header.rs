@@ -1,0 +1,199 @@
+//! The header row (54 high) and the tabs row (34) under it (handoff §2, §4): the app tile and window buttons where
+//! the desktop's layout puts them, back / forward, the location capsule with crumbs, search, the grid/list switch and
+//! the information panel toggle.
+use super::style::{bg, capsule, icon_button, medium, round};
+use crate::app::{App, Message, SEARCH_ID};
+use crate::ops::trash::home_dir;
+use crate::ui::file_view::Mode;
+use crate::ui::{SIDEBAR_W, TABS_H};
+use iced::widget::{button, container, row, text_input, Row, Space};
+use iced::{border, Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Theme};
+use minice_glass::{glyph, titlebar, Tokens};
+use std::path::{Path, PathBuf};
+
+/// The crumbs of a folder: (name, path) from its root (Home, or `/`) down to it.
+pub fn crumbs(dir: &Path, home: &Path, trash_files: &Path) -> Vec<(String, PathBuf)> {
+    let (root, root_name) = if dir.starts_with(trash_files) {
+        (trash_files.to_path_buf(), "Trash".to_string())
+    } else if dir.starts_with(home) {
+        (home.to_path_buf(), "Home".to_string())
+    } else {
+        (PathBuf::from("/"), "System".to_string())
+    };
+    let mut v = vec![(root_name, root.clone())];
+    let mut cur = root;
+    if let Ok(rest) = dir.strip_prefix(&v[0].1) {
+        for c in rest.components() {
+            cur = cur.join(c);
+            v.push((c.as_os_str().to_string_lossy().into_owned(), cur.clone()));
+        }
+    }
+    v
+}
+
+/// The crumbs that fit `room` px (the last ones; a leading ellipsis stands for the rest): rough widths of 14 px
+/// medium text plus a button's padding and a chevron.
+pub fn fit_crumbs(c: &[(String, PathBuf)], room: f32) -> (bool, usize) {
+    let width = |s: &str| s.chars().count() as f32 * 8.2 + 16.0 + 16.0;
+    let mut used = 0.0;
+    let mut first = c.len();
+    while first > 0 {
+        let w = width(&c[first - 1].0);
+        if used + w > room && first < c.len() {
+            break;
+        }
+        used += w;
+        first -= 1;
+    }
+    (first > 0, first)
+}
+
+fn seg<'a>(d: &'static str, on: bool, msg: Message, t: &Tokens) -> Element<'a, Message> {
+    let (ink, muted, lit, hover) = (t.ink, t.muted, t.white(0.14), t.white(0.08));
+    button(container(glyph::icon(d, 16.0, 1.6, if on { ink } else { muted })).center(Length::Fill))
+        .width(32)
+        .height(28)
+        .padding(0)
+        .on_press(msg)
+        .style(move |_: &Theme, st| button::Style {
+            background: if on {
+                bg(lit)
+            } else if matches!(st, button::Status::Hovered) {
+                bg(hover)
+            } else {
+                None
+            },
+            text_color: ink,
+            border: if on { Border { radius: 14.0.into(), width: 1.0, color: Color { a: 0.1, ..Color::WHITE } } } else { border::rounded(14) },
+            shadow: Shadow::default(),
+            snap: true,
+        })
+        .into()
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let g = &app.glass;
+    let t = &g.tokens;
+    let tile = titlebar::app_tile(t, "honey", glyph::FOLDER).into();
+    let left = titlebar::window_buttons(&g.plan.left, g.style, t, g.active, Message::Win).into();
+    let right = titlebar::window_buttons(&g.plan.right, g.style, t, g.active, Message::Win).into();
+
+    let dim = Color { a: t.ink.a * 0.35, ..t.ink };
+    let nav = row![
+        Space::new().width(4),
+        icon_button(glyph::BACK, 18.0, 1.6, if app.can_back() { t.ink } else { dim }, app.can_back().then_some(Message::Back), 32.0, None, t),
+        icon_button(glyph::FORWARD, 18.0, 1.6, if app.can_forward() { t.ink } else { dim }, app.can_forward().then_some(Message::Forward), 32.0, None, t),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center);
+
+    // location: place glyph + crumbs
+    let home = home_dir();
+    let all = crumbs(&app.listing.dir, &home, &app.trash.home.join("files"));
+    let fixed = 12.0 + 4.0 + 12.0 + 8.0 + 210.0 + 8.0 + 70.0 + 8.0 + 34.0 + 8.0 + 80.0 + 28.0 + 8.0 + 120.0;
+    let room = (app.win_size.width.max(900.0) - fixed - titlebar::group_width(g.style, g.plan.left.len() + g.plan.right.len())).max(120.0);
+    let (cut, first) = fit_crumbs(&all, room);
+    let mut loc = Row::new().spacing(2).align_y(Alignment::Center).push(glyph::icon(app.location_glyph(), 16.0, 1.6, t.muted)).push(Space::new().width(4));
+    if cut {
+        loc = loc.push(medium("\u{2026}", 14.0, t.muted)).push(glyph::icon(glyph::CRUMB, 14.0, 1.6, t.muted));
+    }
+    let n = all.len();
+    for (i, (name, path)) in all.into_iter().enumerate().skip(first) {
+        let last = i + 1 == n;
+        let caption = if last { super::style::semibold(name, 14.0, t.ink) } else { medium(name, 14.0, t.muted) };
+        loc = loc.push(round(container(caption).padding([0, 8]), (!last).then(|| Message::Navigate(path)), Length::Shrink, 26.0, None, t));
+        if !last {
+            loc = loc.push(glyph::icon(glyph::CRUMB, 14.0, 1.6, t.muted));
+        }
+    }
+    let loc = capsule(container(loc).padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: 12.0 }).center_y(34).clip(true), 34.0, t.field).width(Length::Fill);
+
+    // search: "Search <folder>", an accent ring while it has text
+    let (ink, muted, accent, field) = (t.ink, t.muted, t.accent, t.field);
+    let ring = !app.search.is_empty();
+    let input = text_input(&format!("Search {}", app.title()), &app.search).id(SEARCH_ID).on_input(Message::Search).size(14).padding(0).width(Length::Fill).style(move |_: &Theme, _| text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: muted,
+        placeholder: Color { a: muted.a * 0.8, ..muted },
+        value: ink,
+        selection: Color { a: 0.45, ..accent },
+    });
+    let search = container(row![glyph::icon(glyph::SEARCH, 16.0, 1.6, muted), input].spacing(8).align_y(Alignment::Center)).padding([0, 12]).width(210).height(34).center_y(34).style(move |_| container::Style {
+        background: bg(field),
+        border: Border { radius: 17.0.into(), width: if ring { 1.0 } else { 0.0 }, color: accent },
+        ..Default::default()
+    });
+
+    let views = container(row![seg(glyph::GRID, app.mode == Mode::Grid, Message::SetMode(Mode::Grid), t), seg(glyph::LIST, app.mode == Mode::List, Message::SetMode(Mode::List), t)].spacing(2))
+        .padding(3)
+        .style(move |_| container::Style { background: bg(field), border: border::rounded(17), ..Default::default() });
+    let info = icon_button(glyph::PANEL, 18.0, 1.6, t.ink, Some(Message::ToggleInfo), 34.0, app.info_open.then(|| t.white(0.12)), t);
+
+    let controls: Vec<Element<'_, Message>> = vec![nav.into(), loc.into(), search.into(), views.into(), info];
+    titlebar::arrange(&g.plan, tile, left, right, controls).width(Length::Fill).into()
+}
+
+/// The tabs row: capsules with the folder's glyph, its name and a close button, then "+".
+pub fn tabs(app: &App) -> Element<'_, Message> {
+    let t = &app.glass.tokens;
+    let many = app.tabs.list.len() > 1;
+    let mut r = Row::new().spacing(4).align_y(Alignment::Center);
+    for (i, tab) in app.tabs.list.iter().enumerate() {
+        let on = i == app.tabs.active;
+        let color = if on { t.ink } else { t.muted };
+        let name = app.dir_name(tab.dir());
+        let face = row![glyph::icon(app.dir_glyph(tab.dir()), 14.0, 1.7, color), medium(name, 13.0, color)].spacing(7).align_y(Alignment::Center);
+        let hover = t.white(0.06);
+        let select = button(container(face).center_y(28).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 })).height(28).padding(0).on_press(Message::Tab(i)).style(move |_: &Theme, st| button::Style {
+            background: if !on && matches!(st, button::Status::Hovered) { bg(hover) } else { None },
+            text_color: color,
+            border: border::rounded(14),
+            shadow: Shadow::default(),
+            snap: true,
+        });
+        let mut cap = row![select].spacing(2).align_y(Alignment::Center);
+        if many {
+            let x = Color { a: color.a * 0.7, ..color };
+            cap = cap.push(icon_button(glyph::CLOSE, 12.0, 1.8, x, Some(Message::CloseTab(i)), 22.0, None, t));
+        }
+        let lit = t.white(0.12);
+        let edge = t.white(0.14);
+        r = r.push(container(cap).height(28).padding(Padding { top: 0.0, right: if many { 3.0 } else { 6.0 }, bottom: 0.0, left: 4.0 }).center_y(28).style(move |_| container::Style {
+            background: if on { bg(lit) } else { None },
+            border: Border { radius: 14.0.into(), width: if on { 1.0 } else { 0.0 }, color: edge },
+            ..Default::default()
+        }));
+    }
+    r = r.push(icon_button(glyph::PLUS, 15.0, 1.7, t.muted, Some(Message::NewTab), 28.0, None, t));
+    container(r).height(TABS_H).width(Length::Fill).padding(Padding { top: 0.0, right: 14.0, bottom: 6.0, left: SIDEBAR_W + 8.0 }).align_y(Alignment::Center).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crumbs_from_home_root_and_trash() {
+        let h = Path::new("/home/u");
+        let tr = Path::new("/home/u/.local/share/Trash/files");
+        let c = crumbs(Path::new("/home/u/Projects/astra"), h, tr);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["Home", "Projects", "astra"]);
+        assert_eq!(c[1].1, PathBuf::from("/home/u/Projects"));
+        let c = crumbs(Path::new("/mnt/Storage"), h, tr);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["System", "mnt", "Storage"]);
+        let c = crumbs(Path::new("/home/u/.local/share/Trash/files/old"), h, tr);
+        assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["Trash", "old"]);
+        assert_eq!(crumbs(h, h, tr).len(), 1);
+    }
+
+    #[test]
+    fn crumbs_fit_from_the_end() {
+        let c: Vec<(String, PathBuf)> = ["Home", "Projects", "astra", "crates", "core"].iter().map(|s| (s.to_string(), PathBuf::from(s))).collect();
+        assert_eq!(fit_crumbs(&c, 10_000.0), (false, 0));
+        let (cut, first) = fit_crumbs(&c, 150.0);
+        assert!(cut && first >= 3, "{first}");
+        // the current folder always shows, even when nothing fits
+        assert_eq!(fit_crumbs(&c, 1.0), (true, 4));
+    }
+}

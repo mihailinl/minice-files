@@ -20,6 +20,21 @@ const MAX_PIXELS: u64 = 64_000_000;
 const URI_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 /// `file://` URI of a path, from its raw bytes (a non-UTF-8 name stays exact: drag-out, clipboard, thumbnails).
+/// The middle square of an RGBA image (tiles are square; a thumbnail fills its tile like CSS `cover`).
+pub fn crop_square(w: u32, h: u32, px: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    if w == h || w == 0 || h == 0 || px.len() != (w * h * 4) as usize {
+        return (w, h, px);
+    }
+    let s = w.min(h);
+    let (x0, y0) = ((w - s) / 2, (h - s) / 2);
+    let mut out = Vec::with_capacity((s * s * 4) as usize);
+    for y in y0..y0 + s {
+        let start = ((y * w + x0) * 4) as usize;
+        out.extend_from_slice(&px[start..start + (s * 4) as usize]);
+    }
+    (s, s, out)
+}
+
 pub fn uri_for(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
     format!("file://{}", percent_encoding::percent_encode(path.as_os_str().as_bytes(), URI_SET))
@@ -244,6 +259,23 @@ impl Pool {
         q.clear();
         q.extend(reqs);
         self.shared.cv.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+
+    #[test]
+    fn crops_the_middle_square() {
+        // 4 x 2: columns 0..4, the middle square is columns 1 and 2
+        let px: Vec<u8> = (0..8u8).flat_map(|i| [i, 0, 0, 255]).collect();
+        let (w, h, out) = crop_square(4, 2, px);
+        assert_eq!((w, h), (2, 2));
+        let reds: Vec<u8> = out.chunks(4).map(|c| c[0]).collect();
+        assert_eq!(reds, vec![1, 2, 5, 6]);
+        let (w, h, _) = crop_square(3, 3, vec![0; 36]);
+        assert_eq!((w, h), (3, 3));
     }
 }
 

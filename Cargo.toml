@@ -1,17 +1,13 @@
-[workspace]
-resolver = "2"
-members = ["."]
-
 [package]
 name = "minice-files"
-description = "MiniceOS file manager: Finder-like, fast, never blocks the UI thread"
-version = "0.1.0"
+description = "Minice Files: a fast file manager in the Minice glass style (Rust, iced)"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 publish = false
 
 [dependencies]
-minice-ui = { path = "../../shell/minice-ui", features = ["dnd", "fx", "screen"] }
+minice-glass = { path = "../minice-glass" }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "thread-pool", "svg", "image", "canvas", "crisp", "wayland", "advanced", "web-colors"] }
 libc = "0.2"
 notify = { version = "8.2", default-features = false }
@@ -20,8 +16,10 @@ png = "0.18"
 md-5 = "0.10"
 infer = { version = "0.22", default-features = false }
 percent-encoding = "2.3"
-
-[dev-dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+raw-window-handle = "0.6"
 
 [profile.release]
 opt-level = 3
@@ -29,7 +27,8 @@ strip = true
 lto = "thin"
 codegen-units = 4
 
-# Same patches as shell/Cargo.toml (patches only apply from the root workspace being built).
+# minice-glass's patches (see ../minice-glass/vendor/README.md): an Argb8888 softbuffer (a translucent tiny-skia
+# window) and iced_tiny_skia's damage/clip fixes. Patches apply only from the root being built, so they are here.
 [patch.crates-io]
-softbuffer = { path = "../../shell/vendor/softbuffer" }
-iced_tiny_skia = { path = "../../shell/vendor/iced_tiny_skia" }
+softbuffer = { path = "../minice-glass/vendor/softbuffer" }
+iced_tiny_skia = { path = "../minice-glass/vendor/iced_tiny_skia" }

@@ -1,19 +1,23 @@
 //! Application state and update. Every filesystem call goes to a worker (lister, watcher, job threads,
 //! thumbnail pool, small one-shot threads); results come back as messages through one channel.
+use crate::dnd::{Dnd, DndEvent, DropAction};
+use crate::info::Info;
 use crate::lister::{self, Current, ListEvent};
 use crate::model::{Listing, Sort, SortKey};
 use crate::ops::jobs::{self, Job, JobEvent, JobKind};
 use crate::ops::{self, trash::Trash, Answer, Choice, Conflict, Undo};
-use crate::places::{self, Place};
-use crate::sidebar::{self, SideMode};
+use crate::places::{self, Place, PlaceIcon};
+use crate::tabs::Tabs;
 use crate::thumbs;
 use crate::ui::file_view::{Geom, Mode, Thumb, ViewEvent};
-use crate::ui::icons::{Icons, Special};
+use crate::ui::tiles::Special;
 use iced::futures::channel::mpsc;
-use iced::keyboard::{key::Named, Key, Modifiers};
+use iced::keyboard::Modifiers;
 use iced::widget::operation;
-use minice_ui::spring::Spring;
 use iced::{event, keyboard, mouse, window, Event, Point, Size, Subscription, Task};
+use minice_glass::motion::{self, Tween};
+use minice_glass::window_fx::WindowFx;
+use minice_glass::{Glass, System, WinAction};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -27,32 +31,40 @@ pub const RENAME_ID: &str = "rename";
 #[derive(Debug, Clone)]
 pub enum Message {
     WindowId(Option<window::Id>),
+    WindowRaw(Option<Dnd>, Option<Arc<WindowFx>>),
+    WindowSized(Size),
+    Maximized(bool),
+    System(Box<System>),
     List(Arc<ListEvent>),
     Sorted { gen: u64, sort: Sort, base: Arc<Vec<u32>> },
     Job(Arc<JobEvent>),
     Thumb(Arc<thumbs::Done>),
     Places(Arc<(Vec<Place>, Vec<Place>)>),
+    Info(Arc<Info>),
     View(ViewEvent),
     Navigate(PathBuf),
     Back,
     Forward,
+    Tab(usize),
+    CloseTab(usize),
+    NewTab,
     SetMode(Mode),
     SortBy(SortKey),
-    FoldersFirst(bool),
-    ToggleSortMenu,
     Search(String),
-    OpenSearch,
-    Key(Key, Modifiers, Option<String>),
+    ToggleInfo,
+    Zoom(f32),
+    Key(keyboard::Key, Modifiers, Option<String>),
     Focus(bool),
-    Light(minice_ui::csd::Light),
+    Win(WinAction),
     DragWindow,
     ToggleMaximize,
+    WindowMenu,
     Resize(window::Direction),
     Answer(Choice),
     ApplyAll(bool),
     ConfirmDelete(bool),
     CancelJob(u64),
-    ToggleJobs,
+    PauseJob(u64),
     RenameInput(String),
     RenameCommit,
     Renamed(Result<(PathBuf, PathBuf), String>),
@@ -60,27 +72,27 @@ pub enum Message {
     Menu(MenuAction),
     CloseMenus,
     Tick,
+    Anim,
     DragMove(Point),
     DragEnd,
     DragMods(Modifiers),
     Pasted(Option<String>),
     PastedUris(Option<(Vec<String>, bool)>),
-    DropDecided(Vec<PathBuf>, PathBuf, minice_ui::dnd::DropAction),
+    DropDecided(Vec<PathBuf>, PathBuf, DropAction),
     Toast(String),
     Script,
     Shot(String, window::Screenshot),
-    Dnd(Arc<minice_ui::dnd::DndEvent>),
+    Dnd(Arc<DndEvent>),
     StartJob(Arc<JobKind>),
-    WindowRaw(Option<minice_ui::dnd::Dnd>, Option<Arc<minice_ui::window_fx::WindowFx>>),
-    WindowSized(Size),
-    ToggleSidebar,
-    CloseSidebar,
-    SideTick(Instant),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
     Open,
+    OpenWith,
+    OpenInNewTab,
+    Terminal,
+    Compress,
     Rename,
     Duplicate,
     Copy,
@@ -91,7 +103,8 @@ pub enum MenuAction {
     NewFolder,
     ToggleHidden,
     CopyPath,
-    ViewIcons,
+    Properties,
+    ViewGrid,
     ViewList,
 }
 
@@ -99,6 +112,9 @@ pub enum MenuAction {
 pub struct ContextMenu {
     pub at: Point,
     pub on_item: bool,
+    /// the item under the menu is a folder (Open in new tab, Open terminal here)
+    pub on_dir: bool,
+    pub opened: Instant,
 }
 
 pub struct PendingConflict {
@@ -112,28 +128,36 @@ pub struct Drag {
     pub idxs: HashSet<u32>,
     pub pos: Point,
     pub copy: bool,
-    /// The first item's icon for the preview: (is_dir, kind).
-    pub lead: Option<(bool, crate::kind::Kind)>,
+    /// The first item's look for the preview: (is_dir, kind, name).
+    pub lead: Option<(bool, crate::kind::Kind, String)>,
     /// Turned into a system (Wayland) drag after leaving the window.
     pub external: bool,
 }
 
+/// Short-lived motion the view reads (handoff §4 "Motion"); all of it is instant with reduced motion.
+pub struct Motion {
+    /// information panel shown, 0..1 (300 ms)
+    pub info: Tween,
+    /// the copy toast, 0..1 (320 ms)
+    pub toast: Tween,
+}
+
 pub struct App {
     pub window: Option<window::Id>,
-    pub icons: Icons,
+    pub glass: Glass,
     pub listing: Listing,
     current: Current,
     next_gen: u64,
-    history: Vec<PathBuf>,
-    hist_pos: usize,
+    pub tabs: Tabs,
     pub mode: Mode,
     pub sort: Sort,
     pub show_hidden: bool,
     pub search: String,
-    pub search_open: bool,
-    pub favorites: Vec<Place>,
-    pub locations: Vec<Place>,
+    pub places: Vec<Place>,
+    pub devices: Vec<Place>,
+    pub network: Vec<Place>,
     pub trash: Trash,
+    pub trash_place: Place,
     pub specials: HashMap<u32, Special>,
     pub thumbs: HashMap<u32, Thumb>,
     thumb_none: HashSet<u32>,
@@ -142,7 +166,6 @@ pub struct App {
     pub reveal: (u64, Option<usize>),
     pub jobs: Vec<Job>,
     next_job: u64,
-    pub jobs_open: bool,
     pub conflicts: VecDeque<PendingConflict>,
     pub apply_all: bool,
     pub confirm_delete: Option<Vec<PathBuf>>,
@@ -151,32 +174,25 @@ pub struct App {
     pub cut_idx: Option<HashSet<u32>>,
     pub renaming: Option<(u32, String)>,
     pub context: Option<ContextMenu>,
-    pub sort_menu: bool,
     pub drag: Option<Drag>,
-    typeahead: (String, Instant),
+    /// a drag from another app is over this point
+    pub drop_hover: Option<Point>,
+    pub(crate) typeahead: (String, Instant),
     pub toast: Option<(String, Instant)>,
-    tx: mpsc::UnboundedSender<Message>,
-    pub focused: bool,
+    pub(crate) tx: mpsc::UnboundedSender<Message>,
     band_base: HashSet<u32>,
     pending_select: Vec<(String, bool)>,
     pub free_space: Option<u64>,
-    pub glass: bool,
-    pub in_minice: bool,
-    script: VecDeque<String>,
-    shots_dir: PathBuf,
-    mods: Modifiers,
-    dnd: Option<minice_ui::dnd::Dnd>,
-    /// blur behind the sidebar and the window shadow outside MiniceOS
-    fx: Option<Arc<minice_ui::window_fx::WindowFx>>,
-    win_size: Size,
-    /// the user's sidebar choice while the window is wide (docked)
-    side_pref: bool,
-    /// the overlay is opened (narrow window)
-    side_open: bool,
-    /// 0 = hidden .. 1 = fully shown; springs toward the shown state
-    side: Spring,
-    side_tick: Option<Instant>,
-    pub drop_hover: Option<Point>,
+    pub(crate) script: VecDeque<String>,
+    pub(crate) shots_dir: PathBuf,
+    pub(crate) mods: Modifiers,
+    dnd: Option<Dnd>,
+    pub win_size: Size,
+    pub info_open: bool,
+    pub info: Option<Arc<Info>>,
+    info_for: Option<PathBuf>,
+    pub zoom: f32,
+    pub motion: Motion,
     favorites_by_path: HashMap<PathBuf, Special>,
 }
 
@@ -184,8 +200,6 @@ pub struct Args {
     pub dir: PathBuf,
     pub script: Option<PathBuf>,
     pub shots: PathBuf,
-    pub glass: bool,
-    pub in_minice: bool,
 }
 
 fn sink<T: Send + 'static>(tx: &mpsc::UnboundedSender<Message>, f: fn(T) -> Message) -> impl Fn(T) + Send + Sync + 'static {
@@ -195,13 +209,12 @@ fn sink<T: Send + 'static>(tx: &mpsc::UnboundedSender<Message>, f: fn(T) -> Mess
     }
 }
 
-/// Run a blocking closure on a short-lived thread and turn its result into a message.
 /// The system clipboard as a paste sees it (a trait so tests can watch it).
 trait SystemClipboard {
     fn clear(&self);
 }
 
-impl SystemClipboard for minice_ui::dnd::Dnd {
+impl SystemClipboard for Dnd {
     fn clear(&self) {
         self.clear_selection();
     }
@@ -221,28 +234,8 @@ fn paste_job(srcs: Vec<PathBuf>, cut: bool, dst: PathBuf, clipboard: &mut Option
     JobKind::Move { srcs, dst }
 }
 
-/// The sidebar as rectangles for a blur region: full rows in the middle, rows inset by the rounded window corner
-/// (radius `r`) at the top and bottom, so no blurred square shows outside the corner.
-fn sidebar_blur_rects(h: f32, w: f32, r: f32) -> Vec<(i32, i32, i32, i32)> {
-    let (h, w, ri) = (h.round() as i32, w.round() as i32, r.round() as i32);
-    if h <= 2 * ri {
-        return vec![(0, 0, w, h.max(0))];
-    }
-    let inset = |row: i32| {
-        let dy = r - (row as f32 + 0.5);
-        (r - (r * r - dy * dy).max(0.0).sqrt()).floor() as i32
-    };
-    let mut v = Vec::with_capacity(2 * ri as usize + 1);
-    for y in 0..ri {
-        let x = inset(y);
-        v.push((x, y, w - x, 1));
-        v.push((x, h - 1 - y, w - x, 1));
-    }
-    v.push((0, ri, w, h - 2 * ri));
-    v
-}
-
-fn spawn_io<T: Send + 'static>(tx: &mpsc::UnboundedSender<Message>, f: impl FnOnce() -> T + Send + 'static, to: impl FnOnce(T) -> Message + Send + 'static) {
+/// Run a blocking closure on a short-lived thread and turn its result into a message.
+pub(crate) fn spawn_io<T: Send + 'static>(tx: &mpsc::UnboundedSender<Message>, f: impl FnOnce() -> T + Send + 'static, to: impl FnOnce(T) -> Message + Send + 'static) {
     let tx = tx.clone();
     let _ = std::thread::Builder::new().name("io".into()).spawn(move || {
         let _ = tx.unbounded_send(to(f()));
@@ -254,21 +247,22 @@ impl App {
         let (tx, rx) = mpsc::unbounded::<Message>();
         let pool = thumbs::Pool::new(thumbs::Cache::from_env(), 2, sink(&tx, |d| Message::Thumb(Arc::new(d))));
         let script = args.script.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s.lines().map(str::to_string).filter(|l| !l.trim().is_empty() && !l.starts_with('#')).collect()).unwrap_or_default();
+        let glass = Glass::new();
         let mut app = App {
             window: None,
-            icons: Icons::load(),
+            glass,
             listing: Listing::new(args.dir.clone(), 0, Sort::default(), false),
             current: Current::default(),
             next_gen: 0,
-            history: Vec::new(),
-            hist_pos: 0,
-            mode: Mode::Icons,
+            tabs: Tabs::new(args.dir.clone()),
+            mode: Mode::Grid,
             sort: Sort::default(),
             show_hidden: false,
             search: String::new(),
-            search_open: false,
-            favorites: Vec::new(),
-            locations: Vec::new(),
+            places: Vec::new(),
+            devices: Vec::new(),
+            network: Vec::new(),
+            trash_place: places::trash_place(&Trash::from_env().home),
             trash: Trash::from_env(),
             specials: HashMap::new(),
             thumbs: HashMap::new(),
@@ -278,7 +272,6 @@ impl App {
             reveal: (0, None),
             jobs: Vec::new(),
             next_job: 0,
-            jobs_open: false,
             conflicts: VecDeque::new(),
             apply_all: false,
             confirm_delete: None,
@@ -287,38 +280,34 @@ impl App {
             cut_idx: None,
             renaming: None,
             context: None,
-            sort_menu: false,
             drag: None,
+            drop_hover: None,
             typeahead: (String::new(), Instant::now()),
             toast: None,
             tx: tx.clone(),
-            focused: true,
             band_base: HashSet::new(),
             pending_select: Vec::new(),
             free_space: None,
-            glass: args.glass,
-            in_minice: args.in_minice,
             script,
             shots_dir: args.shots,
             mods: Modifiers::default(),
             dnd: None,
-            fx: None,
             win_size: Size::ZERO,
-            side_pref: true,
-            side_open: false,
-            side: Spring::new(1.0, 380.0),
-            side_tick: None,
-            drop_hover: None,
+            info_open: true,
+            info: None,
+            info_for: None,
+            zoom: 0.5,
+            motion: Motion { info: Tween::new(1.0, Duration::from_millis(300)), toast: Tween::new(0.0, Duration::from_millis(320)) },
             favorites_by_path: HashMap::new(),
         };
         app.spawn_places();
-        app.open_dir(args.dir, true);
+        app.open_dir(args.dir, false);
         if let Some(ms) = crate::ui::file_view::trace_ms() {
             eprintln!("minice-files trace: boot done {ms:.1} ms after start");
         }
         let mut tasks = vec![Task::run(rx, |m| m), window::oldest().map(Message::WindowId)];
         if !app.script.is_empty() {
-            tasks.push(delay(900, Message::Script));
+            tasks.push(crate::script::delay(900, Message::Script));
         }
         (app, Task::batch(tasks))
     }
@@ -346,7 +335,8 @@ impl App {
 
     // ---- navigation -----------------------------------------------------------------------------------
 
-    fn open_dir(&mut self, path: PathBuf, record: bool) {
+    /// List `path` in the active tab; `record` adds it to the tab's history (Back and Forward pass false).
+    pub(crate) fn open_dir(&mut self, path: PathBuf, record: bool) {
         self.next_gen += 1;
         let gen = self.next_gen;
         self.current.0.store(gen, std::sync::atomic::Ordering::Relaxed);
@@ -355,7 +345,6 @@ impl App {
         if !self.search.is_empty() {
             self.search.clear();
         }
-        self.search_open = false;
         self.thumbs.clear();
         self.thumb_none.clear();
         self.specials.clear();
@@ -370,16 +359,15 @@ impl App {
             }
         }
         if record {
-            self.history.truncate(self.hist_pos + if self.history.is_empty() { 0 } else { 1 });
-            self.history.push(path.clone());
-            self.hist_pos = self.history.len() - 1;
+            self.tabs.cur_mut().visit(path.clone());
         }
         self.pool.set_wanted(Vec::new());
         lister::spawn_list(path.clone(), gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
         lister::spawn_watch(path, gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
+        self.refresh_info();
     }
 
-    fn reload(&mut self) {
+    pub(crate) fn reload(&mut self) {
         let sel: Vec<String> = self.listing.selected.iter().map(|&i| self.listing.entry(i).name.to_string()).collect();
         let dir = self.listing.dir.clone();
         self.open_dir(dir, false);
@@ -387,33 +375,70 @@ impl App {
     }
 
     pub fn can_back(&self) -> bool {
-        self.hist_pos > 0
+        self.tabs.cur().can_back()
     }
     pub fn can_forward(&self) -> bool {
-        self.hist_pos + 1 < self.history.len()
+        self.tabs.cur().can_forward()
     }
 
-    pub fn title(&self) -> String {
-        let d = &self.listing.dir;
-        if d == &ops::trash::home_dir() {
+    /// A folder's name for people: "Home", "Trash", "System" for `/`.
+    pub fn dir_name(&self, d: &Path) -> String {
+        if d == ops::trash::home_dir() {
             return "Home".into();
         }
-        if d == &self.trash.home.join("files") {
+        if d == self.trash.home.join("files") {
             return "Trash".into();
         }
         d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "System".into())
     }
 
+    pub fn title(&self) -> String {
+        self.dir_name(&self.listing.dir)
+    }
+
+    /// The glyph of a folder (tabs): its place's (Downloads, Pictures, a drive, the Trash), code for projects,
+    /// else a plain folder.
+    pub fn dir_glyph(&self, d: &Path) -> &'static str {
+        if d.starts_with(self.trash.home.join("files")) {
+            return minice_glass::glyph::TRASH;
+        }
+        if let Some(p) = self.places.iter().chain(&self.devices).chain(&self.network).find(|p| p.path == d) {
+            return crate::ui::tiles::place_glyph(p.icon);
+        }
+        if let Some(p) = self.places.iter().find(|p| p.icon == PlaceIcon::Projects) {
+            if d.starts_with(&p.path) {
+                return minice_glass::glyph::CODE;
+            }
+        }
+        if d.starts_with(ops::trash::home_dir()) {
+            return minice_glass::glyph::FOLDER;
+        }
+        minice_glass::glyph::DRIVE
+    }
+
+    /// The location capsule's glyph: home for anything under home (the mockup's), else the place's.
+    pub fn location_glyph(&self) -> &'static str {
+        let d = &self.listing.dir;
+        if !d.starts_with(self.trash.home.join("files")) && d.starts_with(ops::trash::home_dir()) {
+            return minice_glass::glyph::HOME;
+        }
+        self.dir_glyph(d)
+    }
+
+    pub fn in_trash(&self) -> bool {
+        self.listing.dir.starts_with(self.trash.home.join("files"))
+    }
+
     // ---- selection ------------------------------------------------------------------------------------
 
-    fn select_only(&mut self, idx: u32) {
+    pub(crate) fn select_only(&mut self, idx: u32) {
         self.listing.selected.clear();
         self.listing.selected.insert(idx);
         self.listing.cursor = Some(idx);
         self.listing.anchor = Some(idx);
     }
 
-    fn reveal_idx(&mut self, idx: u32) {
+    pub(crate) fn reveal_idx(&mut self, idx: u32) {
         self.reveal = (self.reveal.0 + 1, self.listing.position(idx));
     }
 
@@ -442,13 +467,14 @@ impl App {
         if let Some(&i) = found.first() {
             self.reveal_idx(i);
         }
+        self.refresh_info();
         match rename {
             Some(i) => self.start_rename(i),
             None => Task::none(),
         }
     }
 
-    fn start_rename(&mut self, idx: u32) -> Task<Message> {
+    pub(crate) fn start_rename(&mut self, idx: u32) -> Task<Message> {
         let name = self.listing.entry(idx).name.to_string();
         let is_dir = self.listing.entry(idx).is_dir();
         let stem = ops::naming::split_ext(&name, is_dir).0.chars().count();
@@ -458,82 +484,58 @@ impl App {
     }
 
     fn selected_or_cursor(&self) -> Vec<PathBuf> {
-        self.listing.selected_paths()
+        let mut v = self.listing.selected_paths();
+        if v.is_empty() {
+            if let Some(c) = self.listing.cursor {
+                v.push(self.listing.path_of(c));
+            }
+        }
+        v
+    }
+
+    // ---- information panel ------------------------------------------------------------------------------
+
+    /// What the panel describes: the one selected item, else the shown folder.
+    pub fn info_target(&self) -> (PathBuf, crate::kind::Kind) {
+        if self.listing.selected.len() == 1 {
+            let i = *self.listing.selected.iter().next().expect("one");
+            return (self.listing.path_of(i), self.listing.entry(i).kind);
+        }
+        (self.listing.dir.clone(), crate::kind::Kind::Folder)
+    }
+
+    /// Load the panel's data for the current target on a worker (only when the panel is open and the target moved).
+    pub(crate) fn refresh_info(&mut self) {
+        if !self.info_open {
+            return;
+        }
+        let (path, kind) = self.info_target();
+        if self.info_for.as_ref() == Some(&path) {
+            return;
+        }
+        self.info_for = Some(path.clone());
+        spawn_io(&self.tx, move || crate::info::load(&path, kind), |i| Message::Info(Arc::new(i)));
+    }
+
+    /// Whether the panel is on screen: open, and the window wide enough for it.
+    pub fn info_shown(&self) -> bool {
+        self.info_open && (self.win_size.width == 0.0 || self.win_size.width >= crate::ui::INFO_MIN_WINDOW_W)
     }
 
     // ---- jobs -----------------------------------------------------------------------------------------
 
-    /// Blur behind the sidebar (its rounded outer corners stepped per row), on every size change.
-    fn update_blur(&self) {
-        if let Some(f) = &self.fx {
-            if self.glass && self.win_size.height > 0.0 {
-                // follows the sidebar's visible width: nothing when hidden, the sliding edge while it animates
-                let w = self.side_w();
-                if w < 1.0 {
-                    f.set_blur(&[]);
-                } else {
-                    f.set_blur(&sidebar_blur_rects(self.win_size.height, w, crate::ui::WINDOW_R));
-                }
-            }
-        }
-    }
-
-    // ---- sidebar visibility -----------------------------------------------------------------------------
-
-    pub fn side_mode(&self) -> SideMode {
-        sidebar::side_mode(self.win_size.width)
-    }
-
-    /// How shown the sidebar is, 0..=1.
-    pub fn side_v(&self) -> f32 {
-        self.side.value.clamp(0.0, 1.0)
-    }
-
-    /// Visible width of the sidebar right now (its slide included).
-    pub fn side_w(&self) -> f32 {
-        crate::ui::SIDEBAR_W * self.side_v()
-    }
-
-    /// Width of the column the sidebar takes from the content: its visible width when docked, nothing as an overlay.
-    pub fn dock_w(&self) -> f32 {
-        if self.side_mode() == SideMode::Docked {
-            self.side_w()
-        } else {
-            0.0
-        }
-    }
-
-    /// Whether the sidebar is, or is sliding to be, a docked column (the toolbar then leaves the window buttons to it).
-    pub fn side_docked_shown(&self) -> bool {
-        let m = self.side_mode();
-        m == SideMode::Docked && sidebar::side_shown(m, self.side_pref, self.side_open)
-    }
-
-    /// Point the spring at the shown state; `snap` jumps there (mode switches while resizing).
-    fn retarget_side(&mut self, snap: bool) {
-        let t = if sidebar::side_shown(self.side_mode(), self.side_pref, self.side_open) { 1.0 } else { 0.0 };
-        if snap {
-            self.side.snap(t);
-        } else {
-            self.side.set_target(t);
-        }
-        self.update_blur();
-    }
-
-    fn close_overlay_sidebar(&mut self) {
-        if self.side_open {
-            self.side_open = false;
-            self.retarget_side(false);
-        }
-    }
-
-    fn start_job(&mut self, kind: JobKind) {
+    pub(crate) fn start_job(&mut self, kind: JobKind) {
         self.next_job += 1;
         let job = jobs::spawn(self.next_job, kind, self.trash.clone(), sink(&self.tx, |e| Message::Job(Arc::new(e))));
         self.jobs.push(job);
     }
 
-    fn open_idx(&mut self, idx: u32) {
+    /// The job the copy toast shows: the oldest copy, move or compress still running.
+    pub fn toast_job(&self) -> Option<&Job> {
+        self.jobs.iter().find(|j| j.kind != "other")
+    }
+
+    pub(crate) fn open_idx(&mut self, idx: u32) {
         let e = self.listing.entry(idx);
         let p = self.listing.path_of(idx);
         if e.is_dir() {
@@ -547,7 +549,7 @@ impl App {
         }
     }
 
-    fn toast(&mut self, s: impl Into<String>) {
+    pub(crate) fn toast(&mut self, s: impl Into<String>) {
         let s = s.into();
         self.toast = if s.is_empty() { None } else { Some((s, Instant::now())) };
     }
@@ -580,7 +582,7 @@ impl App {
         }
     }
 
-    fn resort(&mut self) {
+    pub(crate) fn resort(&mut self) {
         self.listing.sort = self.sort;
         self.listing.show_hidden = self.show_hidden;
         if self.listing.entries.len() < 20_000 {
@@ -593,31 +595,20 @@ impl App {
         }
     }
 
-    fn sidebar_items(&self) -> Vec<&Place> {
-        self.favorites.iter().chain(self.locations.iter()).collect()
-    }
-
-    /// Sidebar rows (window y of each row's top) for hit tests; mirrors `view::sidebar`.
-    pub fn sidebar_rows(&self) -> Vec<(f32, &Place)> {
-        let mut y = crate::ui::TOOLBAR_H + crate::view::SECTION_H;
-        let mut out = Vec::new();
-        for p in &self.favorites {
-            out.push((y, p));
-            y += crate::view::ROW_H;
-        }
-        y += crate::view::SECTION_GAP + crate::view::SECTION_H;
-        for p in &self.locations {
-            out.push((y, p));
-            y += crate::view::ROW_H;
-        }
-        out
+    /// Every sidebar place in its order, with the window y of its row's top (mirrors `view::sidebar`).
+    pub fn sidebar_rows(&self) -> Vec<(f32, f32, &Place)> {
+        crate::view::sidebar::rows(self)
     }
 
     fn sidebar_hit(&self, p: Point) -> Option<PathBuf> {
-        if p.x > self.side_w() {
+        if p.x > crate::ui::SIDEBAR_W {
             return None;
         }
-        self.sidebar_rows().into_iter().find(|(y, _)| p.y >= *y && p.y < *y + crate::view::ROW_H).map(|(_, pl)| pl.path.clone())
+        let trash_y = crate::view::sidebar::trash_y(self);
+        if p.y >= trash_y && p.y < trash_y + 32.0 {
+            return Some(self.trash_place.path.clone());
+        }
+        self.sidebar_rows().into_iter().find(|(y, h, _)| p.y >= *y && p.y < *y + *h).map(|(_, _, pl)| pl.path.clone())
     }
 
     /// Where a drop at `p` lands: a folder in the view, a sidebar place, or the shown folder.
@@ -646,7 +637,7 @@ impl App {
                 self.window = id;
                 if let Some(id) = id {
                     // our own Wayland objects on iced's connection: drag-out, drop-in, blur, shadow
-                    let raw = window::run(id, |w| (minice_ui::dnd::Dnd::attach(w), minice_ui::window_fx::WindowFx::attach(w).map(Arc::new))).map(|(d, f)| Message::WindowRaw(d, f));
+                    let raw = window::run(id, |w| (Dnd::attach(w), WindowFx::attach(w).map(Arc::new))).map(|(d, f)| Message::WindowRaw(d, f));
                     return raw.chain(window::size(id).map(Message::WindowSized));
                 }
             }
@@ -658,47 +649,25 @@ impl App {
                     });
                     self.dnd = Some(d);
                 }
-                if !self.in_minice {
-                    // outside MiniceOS: glass only where the compositor blurs it (sharp wallpaper behind a translucent
-                    // sidebar looks broken), else the opaque tinted sidebar; and KWin draws our shadow
-                    if !fx.as_ref().map(|f| f.can_blur()).unwrap_or(false) {
-                        self.glass = false;
-                    }
-                    if let Some(f) = &fx {
-                        f.set_shadow(crate::ui::WINDOW_R);
-                    }
-                    self.fx = fx;
-                    self.update_blur();
-                }
+                self.glass.attach(fx);
             }
             Message::WindowSized(size) => {
                 if size != self.win_size {
-                    let before = self.side_mode();
+                    let was_shown = self.info_shown();
                     self.win_size = size;
-                    if self.side_mode() != before {
-                        // crossing the threshold while resizing: switch mode without a slide
-                        self.side_open = false;
-                        self.retarget_side(true);
+                    self.glass.resized(size);
+                    if self.info_shown() != was_shown {
+                        self.motion.info.snap(if self.info_shown() { 1.0 } else { 0.0 });
+                        self.refresh_info();
                     }
-                    self.update_blur();
+                    if let Some(id) = self.window {
+                        return window::is_maximized(id).map(Message::Maximized);
+                    }
                 }
             }
-            Message::ToggleSidebar => {
-                match self.side_mode() {
-                    SideMode::Docked => self.side_pref = !self.side_pref,
-                    SideMode::Overlay => self.side_open = !self.side_open,
-                }
-                self.retarget_side(false);
-            }
-            Message::CloseSidebar => self.close_overlay_sidebar(),
-            Message::SideTick(now) => {
-                let dt = self.side_tick.map(|t| now.saturating_duration_since(t)).unwrap_or(Duration::from_millis(16));
-                self.side_tick = Some(now);
-                self.side.step(dt);
-                if self.side.settled() {
-                    self.side_tick = None;
-                }
-                self.update_blur();
+            Message::Maximized(m) => self.glass.set_maximized(m),
+            Message::System(s) => {
+                self.glass.set_system(*s);
             }
             Message::List(ev) => {
                 let ev = Arc::try_unwrap(ev).unwrap_or_else(|a| (*a).clone());
@@ -717,6 +686,9 @@ impl App {
                     JobEvent::Finished { job, report } => {
                         self.jobs.retain(|j| j.id != job);
                         self.conflicts.retain(|c| c.job != job);
+                        if self.toast_job().is_none() {
+                            self.motion.toast.set(0.0, Instant::now());
+                        }
                         if let Some(s) = report.summary() {
                             self.toast(s);
                         }
@@ -737,8 +709,11 @@ impl App {
                 if d.gen == self.listing.gen {
                     match d.img {
                         Some(img) => {
-                            let handle = iced::advanced::image::Handle::from_rgba(img.w, img.h, img.px);
-                            self.thumbs.insert(d.key, Thumb { handle, w: img.w, h: img.h, born: Instant::now() });
+                            // tiles are square: the thumbnail fills its tile, cropped to the middle
+                            let (w, h, px) = crate::thumbs::crop_square(img.w, img.h, img.px);
+                            let handle = iced::advanced::image::Handle::from_rgba(w, h, px);
+                            let _ = (w, h);
+                            self.thumbs.insert(d.key, Thumb { handle, born: Instant::now() });
                         }
                         None => {
                             self.thumb_none.insert(d.key);
@@ -748,48 +723,50 @@ impl App {
             }
             Message::Places(p) => {
                 let (f, l) = Arc::try_unwrap(p).unwrap_or_else(|a| (*a).clone());
-                self.favorites_by_path = f
-                    .iter()
-                    .filter_map(|p| {
-                        let s = match p.icon {
-                            places::PlaceIcon::Desktop => Special::Desktop,
-                            places::PlaceIcon::Documents => Special::Documents,
-                            places::PlaceIcon::Downloads => Special::Downloads,
-                            places::PlaceIcon::Pictures => Special::Pictures,
-                            places::PlaceIcon::Music => Special::Music,
-                            places::PlaceIcon::Videos => Special::Videos,
-                            places::PlaceIcon::Home => Special::Home,
-                            _ => return None,
-                        };
-                        Some((p.path.clone(), s))
-                    })
-                    .collect();
-                self.favorites = f;
-                self.locations = l;
-                self.locations.push(places::trash_place(&self.trash.home));
+                self.favorites_by_path = f.iter().filter_map(|p| crate::ui::tiles::special_of(p.icon).map(|s| (p.path.clone(), s))).collect();
+                self.places = f;
+                self.devices = l.iter().filter(|p| p.icon != PlaceIcon::Network).cloned().collect();
+                self.network = l.into_iter().filter(|p| p.icon == PlaceIcon::Network).collect();
                 self.recompute_specials(0);
+            }
+            Message::Info(i) => {
+                if self.info_for.as_ref() == Some(&i.path) {
+                    self.info = Some(i);
+                }
             }
             Message::View(ev) => return self.on_view(ev),
             Message::Navigate(p) => {
                 self.close_menus();
-                self.close_overlay_sidebar();
                 if p != self.listing.dir {
                     self.open_dir(p, true);
                 }
             }
             Message::Back => {
-                if self.can_back() {
-                    self.hist_pos -= 1;
-                    let p = self.history[self.hist_pos].clone();
+                if let Some(p) = self.tabs.cur_mut().back().map(Path::to_path_buf) {
                     self.open_dir(p, false);
                 }
             }
             Message::Forward => {
-                if self.can_forward() {
-                    self.hist_pos += 1;
-                    let p = self.history[self.hist_pos].clone();
+                if let Some(p) = self.tabs.cur_mut().forward().map(Path::to_path_buf) {
                     self.open_dir(p, false);
                 }
+            }
+            Message::Tab(i) => {
+                if self.tabs.select(i) {
+                    let d = self.tabs.cur().dir().to_path_buf();
+                    self.open_dir(d, false);
+                }
+            }
+            Message::CloseTab(i) => {
+                let was = self.tabs.active;
+                if self.tabs.close(i) && (i == was || self.tabs.cur().dir() != self.listing.dir) {
+                    let d = self.tabs.cur().dir().to_path_buf();
+                    self.open_dir(d, false);
+                }
+            }
+            Message::NewTab => {
+                self.tabs.open(ops::trash::home_dir());
+                self.open_dir(ops::trash::home_dir(), false);
             }
             Message::SetMode(m) => {
                 self.mode = m;
@@ -803,37 +780,26 @@ impl App {
                     self.sort.ascending = !self.sort.ascending;
                 } else {
                     self.sort.key = k;
+                    // "ascending" sizes and dates are biggest / newest first (model::compare)
                     self.sort.ascending = true;
                 }
-                self.sort_menu = false;
                 self.resort();
-            }
-            Message::FoldersFirst(b) => {
-                self.sort.folders_first = b;
-                self.resort();
-            }
-            Message::ToggleSortMenu => {
-                self.sort_menu = !self.sort_menu;
-                self.jobs_open = false;
-                self.context = None;
-            }
-            Message::OpenSearch => {
-                self.search_open = true;
-                return operation::focus(SEARCH_ID);
             }
             Message::Search(s) => {
                 self.search = s;
                 self.listing.set_filter(&self.search);
             }
+            Message::ToggleInfo => {
+                self.info_open = !self.info_open;
+                self.motion.info.set(if self.info_open { 1.0 } else { 0.0 }, Instant::now());
+                self.refresh_info();
+            }
+            Message::Zoom(z) => self.zoom = z.clamp(0.0, 1.0),
             Message::Key(key, mods, text) => return self.on_key(key, mods, text),
-            Message::Focus(f) => self.focused = f,
-            Message::Light(l) => {
+            Message::Focus(f) => self.glass.active = f,
+            Message::Win(a) => {
                 if let Some(id) = self.window {
-                    return match l {
-                        minice_ui::csd::Light::Close => window::close(id),
-                        minice_ui::csd::Light::Minimize => window::minimize(id, true),
-                        minice_ui::csd::Light::Zoom => window::toggle_maximize(id),
-                    };
+                    return minice_glass::window_action(id, a);
                 }
             }
             Message::DragWindow => {
@@ -847,6 +813,11 @@ impl App {
                     return window::toggle_maximize(id);
                 }
             }
+            Message::WindowMenu => {
+                if let Some(id) = self.window {
+                    return window::show_system_menu(id);
+                }
+            }
             Message::Resize(d) => {
                 if let Some(id) = self.window {
                     return window::drag_resize(id, d);
@@ -855,9 +826,6 @@ impl App {
             Message::Answer(choice) => {
                 if let Some(c) = self.conflicts.pop_front() {
                     let _ = c.reply.send(Answer { choice, apply_to_all: self.apply_all });
-                    if self.apply_all && choice != Choice::Cancel {
-                        // the job stops asking; drop its other queued questions (there are none while it waits)
-                    }
                 }
                 self.apply_all = false;
             }
@@ -875,9 +843,11 @@ impl App {
                 }
                 self.conflicts.retain(|c| c.job != id);
             }
-            Message::ToggleJobs => {
-                self.jobs_open = !self.jobs_open;
-                self.sort_menu = false;
+            Message::PauseJob(id) => {
+                if let Some(j) = self.jobs.iter().find(|j| j.id == id) {
+                    let p = !j.pause.load(std::sync::atomic::Ordering::Relaxed);
+                    j.pause.store(p, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             Message::RenameInput(s) => {
                 if let Some((_, n)) = &mut self.renaming {
@@ -928,7 +898,13 @@ impl App {
                         self.toast = None;
                     }
                 }
+                // a copy shows its toast once it has run a moment (quick ones finish before it would flash)
+                let show = self.toast_job().map(|j| j.started.elapsed() > Duration::from_millis(400)).unwrap_or(false);
+                if show && self.motion.toast.target() < 1.0 {
+                    self.motion.toast.set(1.0, Instant::now());
+                }
             }
+            Message::Anim => {}
             Message::DragMove(p) => return self.drag_move(p),
             Message::DragEnd => self.drag_end(),
             Message::DragMods(m) => {
@@ -956,7 +932,7 @@ impl App {
                 None => return iced::clipboard::read().map(Message::Pasted),
             },
             Message::DropDecided(paths, dst, a) => {
-                let how = if a == minice_ui::dnd::DropAction::Move { DropHow::Move } else { DropHow::Copy };
+                let how = if a == DropAction::Move { DropHow::Move } else { DropHow::Copy };
                 if let Some(kind) = drop_job(&self.trash.home, paths, dst, how) {
                     self.start_job(kind);
                 }
@@ -1059,7 +1035,13 @@ impl App {
     }
 
     fn on_view(&mut self, ev: ViewEvent) -> Task<Message> {
-        let had_menu = self.context.is_some() || self.sort_menu || self.jobs_open;
+        let t = self.on_view_inner(ev);
+        self.refresh_info();
+        t
+    }
+
+    fn on_view_inner(&mut self, ev: ViewEvent) -> Task<Message> {
+        let had_menu = self.context.is_some();
         if !matches!(ev, ViewEvent::Visible { .. } | ViewEvent::Context { .. }) {
             self.close_menus();
         }
@@ -1108,9 +1090,8 @@ impl App {
                 self.open_idx(idx);
             }
             ViewEvent::Context { pos, at } => {
-                self.sort_menu = false;
-                self.jobs_open = false;
-                self.context = Some(ContextMenu { at, on_item: pos.is_some() });
+                let on_dir = pos.map(|p| self.listing.entry(self.listing.order[p]).is_dir()).unwrap_or(false);
+                self.context = Some(ContextMenu { at, on_item: pos.is_some(), on_dir, opened: Instant::now() });
             }
             ViewEvent::Band(positions) => {
                 let mut s = self.band_base.clone();
@@ -1125,7 +1106,7 @@ impl App {
                 }
                 let lead = self.listing.cursor.filter(|c| idxs.contains(c)).or_else(|| idxs.iter().next().copied()).map(|i| {
                     let e = self.listing.entry(i);
-                    (e.is_dir(), e.kind)
+                    (e.is_dir(), e.kind, e.name.to_string())
                 });
                 if trace_on() {
                     eprintln!("minice-files trace: drag start {} items at {:?}", paths.len(), at);
@@ -1138,10 +1119,8 @@ impl App {
         Task::none()
     }
 
-    fn close_menus(&mut self) {
+    pub(crate) fn close_menus(&mut self) {
         self.context = None;
-        self.sort_menu = false;
-        self.jobs_open = false;
     }
 
     fn drag_move(&mut self, p: Point) -> Task<Message> {
@@ -1165,8 +1144,7 @@ impl App {
     }
 
     fn window_bounds(&self) -> iced::Rectangle {
-        let g = self.geom.get();
-        iced::Rectangle { x: 0.0, y: 0.0, width: g.bounds.x + g.bounds.width, height: g.bounds.y + g.bounds.height + crate::ui::STATUS_H }
+        iced::Rectangle { x: 0.0, y: 0.0, width: self.win_size.width, height: self.win_size.height }
     }
 
     fn drag_end(&mut self) {
@@ -1185,8 +1163,7 @@ impl App {
         }
     }
 
-    fn on_dnd(&mut self, ev: &minice_ui::dnd::DndEvent) -> Task<Message> {
-        use minice_ui::dnd::DndEvent;
+    fn on_dnd(&mut self, ev: &DndEvent) -> Task<Message> {
         if trace_on() && !matches!(ev, DndEvent::Motion { .. }) {
             eprintln!("minice-files trace: dnd {ev:?}");
         }
@@ -1209,8 +1186,8 @@ impl App {
                 }
                 // the offer was finished with this action: Move moves, anything else copies
                 let how = match action {
-                    minice_ui::dnd::DropAction::Move => DropHow::Move,
-                    minice_ui::dnd::DropAction::Copy => DropHow::Copy,
+                    DropAction::Move => DropHow::Move,
+                    DropAction::Copy => DropHow::Copy,
                 };
                 if let Some(kind) = drop_job(&self.trash.home, paths, dst, how) {
                     self.start_job(kind);
@@ -1234,16 +1211,41 @@ impl App {
         Task::none()
     }
 
-    fn menu_action(&mut self, a: MenuAction) -> Task<Message> {
+    pub(crate) fn menu_action(&mut self, a: MenuAction) -> Task<Message> {
         let sel = self.selected_or_cursor();
+        let first_sel = self.listing.cursor.filter(|c| self.listing.selected.contains(c)).or_else(|| self.listing.selected.iter().next().copied());
         match a {
             MenuAction::Open => {
-                if let Some(&i) = self.listing.selected.iter().next() {
+                if let Some(i) = first_sel {
                     self.open_idx(i);
                 }
             }
+            MenuAction::OpenWith => {
+                if let Some(p) = sel.first().cloned() {
+                    spawn_io(&self.tx, move || crate::opener::open_with(&p), Message::Toast);
+                }
+            }
+            MenuAction::OpenInNewTab => {
+                for p in sel.iter().filter(|p| p.is_dir()).take(8) {
+                    self.tabs.open(p.clone());
+                }
+                let d = self.tabs.cur().dir().to_path_buf();
+                if d != self.listing.dir {
+                    self.open_dir(d, false);
+                }
+            }
+            MenuAction::Terminal => {
+                // a selected folder, else the shown one
+                let dir = sel.iter().find(|p| p.is_dir()).cloned().unwrap_or_else(|| self.listing.dir.clone());
+                spawn_io(&self.tx, move || crate::opener::open_terminal(&dir), Message::Toast);
+            }
+            MenuAction::Compress => {
+                if !sel.is_empty() {
+                    self.start_job(JobKind::Compress(sel));
+                }
+            }
             MenuAction::Rename => {
-                if let Some(i) = self.listing.cursor.filter(|c| self.listing.selected.contains(c)).or_else(|| self.listing.selected.iter().next().copied()) {
+                if let Some(i) = first_sel {
                     return self.start_rename(i);
                 }
             }
@@ -1307,164 +1309,30 @@ impl App {
                 let text = sel.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
                 return iced::clipboard::write(text);
             }
-            MenuAction::ViewIcons => self.mode = Mode::Icons,
+            MenuAction::Properties => {
+                // the Properties window is not designed yet: the information panel shows the item
+                if !self.info_open {
+                    return self.update(Message::ToggleInfo);
+                }
+            }
+            MenuAction::ViewGrid => self.mode = Mode::Grid,
             MenuAction::ViewList => self.mode = Mode::List,
         }
         Task::none()
     }
 
-    fn move_cursor(&mut self, delta: isize, extend: bool) {
-        let n = self.listing.order.len();
-        if n == 0 {
-            return;
-        }
-        let cur = self.listing.cursor.and_then(|c| self.listing.position(c));
-        let pos = match cur {
-            None => {
-                if delta >= 0 {
-                    0
-                } else {
-                    n - 1
-                }
-            }
-            Some(p) => (p as isize + delta).clamp(0, n as isize - 1) as usize,
-        };
-        let idx = self.listing.order[pos];
-        if extend {
-            let a = self.listing.anchor.and_then(|a| self.listing.position(a)).unwrap_or(pos);
-            self.listing.selected = (a.min(pos)..=a.max(pos)).map(|p| self.listing.order[p]).collect();
-            self.listing.cursor = Some(idx);
-        } else {
-            self.select_only(idx);
-        }
-        self.reveal_idx(idx);
-    }
-
-    fn on_key(&mut self, key: Key, mods: Modifiers, text: Option<String>) -> Task<Message> {
-        self.mods = mods;
-        let ctrl = mods.control();
-        if let Some(c) = self.conflicts.front() {
-            let _ = c;
-            if let Key::Named(Named::Escape) = key {
-                return self.update(Message::Answer(Choice::Cancel));
-            }
-            return Task::none();
-        }
-        if self.confirm_delete.is_some() {
-            match key {
-                Key::Named(Named::Escape) => return self.update(Message::ConfirmDelete(false)),
-                Key::Named(Named::Enter) => return self.update(Message::ConfirmDelete(true)),
-                _ => return Task::none(),
-            }
-        }
-        if self.renaming.is_some() {
-            if let Key::Named(Named::Escape) = key {
-                self.renaming = None;
-            }
-            return Task::none();
-        }
-        let cols = self.geom.get().cols.max(1) as isize;
-        let grid = self.mode == Mode::Icons;
-        match key.as_ref() {
-            Key::Named(Named::ArrowDown) if mods.alt() => {
-                if let Some(&i) = self.listing.selected.iter().next() {
-                    self.open_idx(i);
-                }
-            }
-            Key::Named(Named::ArrowUp) if mods.alt() => {
-                if let Some(p) = self.listing.dir.parent() {
-                    let p = p.to_path_buf();
-                    self.open_dir(p, true);
-                }
-            }
-            Key::Named(Named::ArrowLeft) if mods.alt() => return self.update(Message::Back),
-            Key::Named(Named::ArrowRight) if mods.alt() => return self.update(Message::Forward),
-            Key::Named(Named::ArrowDown) => self.move_cursor(if grid { cols } else { 1 }, mods.shift()),
-            Key::Named(Named::ArrowUp) => self.move_cursor(if grid { -cols } else { -1 }, mods.shift()),
-            Key::Named(Named::ArrowRight) if grid => self.move_cursor(1, mods.shift()),
-            Key::Named(Named::ArrowLeft) if grid => self.move_cursor(-1, mods.shift()),
-            Key::Named(Named::Home) => self.move_cursor(-(self.listing.order.len() as isize), mods.shift()),
-            Key::Named(Named::End) => self.move_cursor(self.listing.order.len() as isize, mods.shift()),
-            Key::Named(Named::PageDown) => {
-                let rows = (self.geom.get().bounds.height / crate::ui::file_view::ROW_H).max(1.0) as isize;
-                self.move_cursor(if grid { cols * 4 } else { rows }, mods.shift())
-            }
-            Key::Named(Named::PageUp) => {
-                let rows = (self.geom.get().bounds.height / crate::ui::file_view::ROW_H).max(1.0) as isize;
-                self.move_cursor(-(if grid { cols * 4 } else { rows }), mods.shift())
-            }
-            Key::Named(Named::Enter) => {
-                if self.listing.selected.len() == 1 {
-                    let i = *self.listing.selected.iter().next().unwrap();
-                    self.open_idx(i);
-                }
-            }
-            Key::Named(Named::Backspace) => return self.update(Message::Back),
-            Key::Named(Named::F2) => return self.menu_action(MenuAction::Rename),
-            Key::Named(Named::F5) => self.reload(),
-            Key::Named(Named::Delete) => return self.menu_action(if mods.shift() { MenuAction::DeletePermanently } else { MenuAction::Trash }),
-            Key::Named(Named::Escape) => {
-                if self.context.is_some() || self.sort_menu || self.jobs_open {
-                    self.close_menus();
-                } else if self.side_open && self.side_mode() == SideMode::Overlay {
-                    self.close_overlay_sidebar();
-                } else if !self.search.is_empty() {
-                    self.search.clear();
-                    self.listing.set_filter("");
-                } else {
-                    self.listing.selected.clear();
-                }
-            }
-            Key::Character(c) if ctrl && mods.alt() && c.eq_ignore_ascii_case("s") => return self.update(Message::ToggleSidebar),
-            Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
-                "c" => return self.menu_action(MenuAction::Copy),
-                "x" => return self.menu_action(MenuAction::Cut),
-                "v" => return self.menu_action(MenuAction::Paste),
-                "a" => {
-                    self.listing.selected = self.listing.order.iter().copied().collect();
-                }
-                "n" if mods.shift() => return self.menu_action(MenuAction::NewFolder),
-                "f" => return self.update(Message::OpenSearch),
-                "h" => return self.menu_action(MenuAction::ToggleHidden),
-                "z" => {
-                    if let Some(u) = self.undo.take() {
-                        self.start_job(JobKind::Undo(u));
-                    }
-                }
-                "d" => return self.menu_action(MenuAction::Duplicate),
-                "1" => self.mode = Mode::Icons,
-                "2" => self.mode = Mode::List,
-                "r" => self.reload(),
-                _ => {}
-            },
-            _ => {
-                // type to select
-                if let Some(t) = text.filter(|t| !ctrl && !mods.alt() && t.chars().all(|c| !c.is_control())) {
-                    if self.typeahead.1.elapsed() > Duration::from_millis(900) {
-                        self.typeahead.0.clear();
-                    }
-                    self.typeahead.0.push_str(&t.to_lowercase());
-                    self.typeahead.1 = Instant::now();
-                    let prefix = self.typeahead.0.clone();
-                    if let Some(&idx) = self.listing.order.iter().find(|&&i| self.listing.entry(i).name.to_lowercase().starts_with(&prefix)) {
-                        self.select_only(idx);
-                        self.reveal_idx(idx);
-                    }
-                }
-            }
-        }
-        Task::none()
-    }
-
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut subs = vec![event::listen_with(|e, status, _id| match e {
-            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, text, .. }) if status == event::Status::Ignored => Some(Message::Key(key, modifiers, text.map(|t| t.to_string()))),
-            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::DragMods(m)),
-            Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
-            Event::Window(window::Event::Resized(size)) => Some(Message::WindowSized(size)),
-            Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
-            _ => None,
-        })];
+        let mut subs = vec![
+            event::listen_with(|e, status, _id| match e {
+                Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, text, .. }) if status == event::Status::Ignored => Some(Message::Key(key, modifiers, text.map(|t| t.to_string()))),
+                Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::DragMods(m)),
+                Event::Window(window::Event::Focused) => Some(Message::Focus(true)),
+                Event::Window(window::Event::Resized(size)) => Some(Message::WindowSized(size)),
+                Event::Window(window::Event::Unfocused) => Some(Message::Focus(false)),
+                _ => None,
+            }),
+            minice_glass::system::subscription().map(|s| Message::System(Box::new(s))),
+        ];
         if self.drag.is_some() {
             subs.push(event::listen_with(|e, _s, _id| match e {
                 Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::DragMove(position)),
@@ -1473,194 +1341,29 @@ impl App {
             }));
         }
         if !self.jobs.is_empty() || self.toast.is_some() {
-            subs.push(minice_ui::sys::frame_tick(100).map(|_| Message::Tick));
+            subs.push(minice_glass::frame_tick(100).map(|_| Message::Tick));
         }
-        if !self.side.settled() {
-            // display-rate frames only while the sidebar slides
-            subs.push(minice_ui::sys::frame_tick(16).map(Message::SideTick));
+        if self.animating(Instant::now()) {
+            // display-rate frames only while something moves
+            subs.push(minice_glass::frame_tick(16).map(|_| Message::Anim));
         }
         Subscription::batch(subs)
     }
 
-    // ---- scripted runs (screenshots, measurements) ------------------------------------------------------
-
-    fn script_step(&mut self) -> Task<Message> {
-        let Some(line) = self.script.pop_front() else { return Task::none() };
-        let words = split_quoted(&line);
-        let cmd = words.first().map(String::as_str).unwrap_or("");
-        let arg: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
-        let next = |ms: u64| delay(ms, Message::Script);
-        eprintln!("minice-files: script: {line}");
-        match cmd {
-            "wait" => return next(arg.first().and_then(|a| a.parse().ok()).unwrap_or(300)),
-            "shot" => {
-                let name = arg.first().unwrap_or(&"shot").to_string();
-                if let Some(id) = self.window {
-                    return Task::batch([window::screenshot(id).map(move |s| Message::Shot(name.clone(), s)), next(150)]);
-                }
-            }
-            "cshot" => {
-                // the composited desktop from minice-comp (--dev-ipc): shadow, rounded clip, blur
-                let path = self.shots_dir.join(format!("{}.png", arg.first().unwrap_or(&"cshot")));
-                std::thread::spawn(move || {
-                    use std::io::Write;
-                    let sock = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default()).join("minice/comp.sock");
-                    if let Ok(mut s) = std::os::unix::net::UnixStream::connect(sock) {
-                        let _ = writeln!(s, "{{\"cmd\":\"screenshot\",\"path\":\"{}\"}}", path.display());
-                        std::thread::sleep(Duration::from_millis(400));
-                    }
-                });
-                return next(600);
-            }
-            "cd" => {
-                let p = PathBuf::from(arg.join(" "));
-                self.open_dir(p, true);
-            }
-            "view" => self.mode = if arg.first() == Some(&"list") { Mode::List } else { Mode::Icons },
-            "select" => {
-                for a in arg {
-                    if let Some(i) = self.listing.index_of_name(a) {
-                        self.listing.selected.insert(i);
-                        self.listing.cursor = Some(i);
-                        self.reveal_idx(i);
-                    }
-                }
-            }
-            "selectn" => {
-                let n: usize = arg.first().and_then(|a| a.parse().ok()).unwrap_or(1);
-                self.listing.selected = self.listing.order.iter().take(n).copied().collect();
-            }
-            "drop" => {
-                // drop <dst>  <src...>: a Drop job like a mouse drop
-                if let Some((dst, srcs)) = arg.split_first() {
-                    let srcs: Vec<PathBuf> = srcs.iter().map(PathBuf::from).collect();
-                    self.start_job(JobKind::Drop { srcs, dst: PathBuf::from(dst) });
-                }
-            }
-            "copyjob" => {
-                // copyjob <dst> <src...>: an explicit copy (a drop on the same filesystem would move)
-                if let Some((dst, srcs)) = arg.split_first() {
-                    let srcs: Vec<PathBuf> = srcs.iter().map(PathBuf::from).collect();
-                    self.start_job(JobKind::Copy { srcs, dst: PathBuf::from(dst) });
-                }
-            }
-            "copydir" => {
-                // copydir <dst> <srcdir>: copy every entry of srcdir (listed on a worker), like a big drop
-                if let (Some(dst), Some(src)) = (arg.first(), arg.get(1)) {
-                    let (dst, src) = (PathBuf::from(dst), PathBuf::from(src));
-                    spawn_io(&self.tx, move || std::fs::read_dir(&src).map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default(), move |srcs| Message::StartJob(Arc::new(JobKind::Copy { srcs, dst })));
-                }
-            }
-            "pss" => {
-                let label = arg.first().unwrap_or(&"").to_string();
-                std::thread::spawn(move || {
-                    let s = std::fs::read_to_string("/proc/self/smaps_rollup").unwrap_or_default();
-                    let kb = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).unwrap_or("?").to_string();
-                    eprintln!("minice-files trace: pss {label}: Pss {} kB, Rss {} kB, Anon {} kB", kb("Pss:"), kb("Rss:"), kb("Pss_Anon:"));
-                });
-            }
-            "jobs" => self.jobs_open = true,
-            "sidebar" => return Task::batch([self.update(Message::ToggleSidebar), next(600)]),
-            "winsize" => {
-                // winsize WxH: resize the window (narrow/wide shots)
-                if let (Some(id), Some((w, h))) = (self.window, arg.first().and_then(|a| a.split_once('x'))) {
-                    if let (Ok(w), Ok(h)) = (w.parse(), h.parse()) {
-                        return Task::batch([window::resize(id, Size::new(w, h)), next(600)]);
-                    }
-                }
-            }
-            "answer" => {
-                let c = match arg.first().copied() {
-                    Some("replace") => Choice::Replace,
-                    Some("keep") => Choice::KeepBoth,
-                    Some("skip") => Choice::Skip,
-                    _ => Choice::Cancel,
-                };
-                if arg.get(1) == Some(&"all") {
-                    self.apply_all = true;
-                }
-                return Task::batch([self.update(Message::Answer(c)), next(250)]);
-            }
-            "context" => self.context = Some(ContextMenu { at: Point::new(arg.first().and_then(|a| a.parse().ok()).unwrap_or(500.0), arg.get(1).and_then(|a| a.parse().ok()).unwrap_or(300.0)), on_item: true }),
-            "sortmenu" => self.sort_menu = true,
-            "close-menus" => self.close_menus(),
-            "hover-drag" => {
-                // hover-drag x y: show an internal drag preview at (x, y)
-                let paths = self.listing.selected_paths();
-                let idxs = self.listing.selected.clone();
-                let lead = idxs.iter().next().map(|&i| (self.listing.entry(i).is_dir(), self.listing.entry(i).kind));
-                let p = Point::new(arg.first().and_then(|a| a.parse().ok()).unwrap_or(400.0), arg.get(1).and_then(|a| a.parse().ok()).unwrap_or(300.0));
-                self.drag = Some(Drag { paths, idxs, pos: p, copy: false, lead, external: false });
-            }
-            "end-drag" => self.drag = None,
-            "rename" => {
-                if let Some(&i) = self.listing.selected.iter().next() {
-                    return Task::batch([self.start_rename(i), next(300)]);
-                }
-            }
-            "search" => {
-                self.search = arg.join(" ");
-                self.listing.set_filter(&self.search);
-            }
-            "key" => {
-                let k = arg.first().copied().unwrap_or("");
-                let (mods, key) = match k {
-                    "escape" => (Modifiers::empty(), Key::Named(Named::Escape)),
-                    "down" => (Modifiers::empty(), Key::Named(Named::ArrowDown)),
-                    "right" => (Modifiers::empty(), Key::Named(Named::ArrowRight)),
-                    "end" => (Modifiers::empty(), Key::Named(Named::End)),
-                    "pagedown" => (Modifiers::empty(), Key::Named(Named::PageDown)),
-                    _ => (Modifiers::empty(), Key::Character(k.into())),
-                };
-                let t = self.on_key(key, mods, None);
-                return Task::batch([t, next(200)]);
-            }
-            "quit" => return iced::exit(),
-            _ => eprintln!("minice-files: unknown script command {cmd}"),
+    /// Something in the window chrome is moving (panel, menu, toast, the progress sheen).
+    pub fn animating(&self, now: Instant) -> bool {
+        if motion::reduced() {
+            return false;
         }
-        next(250)
+        let menu = self.context.map(|c| now.saturating_duration_since(c.opened) < crate::view::overlays::MENU_IN).unwrap_or(false);
+        self.motion.info.running(now) || self.motion.toast.running(now) || menu || (self.toast_job().is_some() && self.motion.toast.target() > 0.0)
     }
+
 }
 
-fn trace_on() -> bool {
+pub(crate) fn trace_on() -> bool {
     static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *T.get_or_init(|| std::env::var_os("MINICE_FILES_TRACE").is_some())
-}
-
-/// Split a script line on spaces, keeping "double quoted" words together.
-fn split_quoted(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut q = false;
-    for c in s.chars() {
-        match c {
-            '"' => q = !q,
-            ' ' | '\t' if !q => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-pub fn delay(ms: u64, m: Message) -> Task<Message> {
-    Task::perform(
-        async move {
-            let (tx, rx) = iced::futures::channel::oneshot::channel();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(ms));
-                let _ = tx.send(());
-            });
-            let _ = rx.await;
-        },
-        move |_| m.clone(),
-    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1705,11 +1408,6 @@ pub fn uri_to_path(u: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
 }
 
-#[allow(dead_code)]
-fn is_parent(p: &Path, dir: &Path) -> bool {
-    p.parent() == Some(dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1732,20 +1430,6 @@ mod tests {
         assert!(matches!(j, JobKind::Move { .. }));
         assert!(clip.is_none() && idx.is_none());
         assert_eq!(w.0.get(), 1, "the system clipboard is emptied after a cut is pasted");
-    }
-
-    #[test]
-    fn sidebar_blur_covers_the_sidebar_and_follows_the_round_corners() {
-        let v = sidebar_blur_rects(700.0, 212.0, 16.0);
-        let area: i64 = v.iter().map(|&(_, _, w, h)| w as i64 * h as i64).sum();
-        assert!(area < 212 * 700 && area > 212 * 700 - 2 * 16 * 16, "{area}");
-        assert!(v.iter().all(|&(x, y, w, h)| x >= 0 && y >= 0 && x + w <= 212 && y + h <= 700));
-        // the first row is inset by most of the radius, the 16th not at all
-        let row = |y: i32| v.iter().find(|r| r.1 == y && r.3 == 1).copied().unwrap();
-        assert!(row(0).0 >= 10 && row(15).0 <= 1);
-        assert_eq!(row(699).0, row(0).0, "bottom corner mirrors the top");
-        // middle covers the rest exactly
-        assert!(v.contains(&(0, 16, 212, 700 - 32)));
     }
 
     #[test]
@@ -1774,6 +1458,6 @@ mod tests {
         let raw = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/caf\xe9.txt".to_vec()));
         assert_eq!(thumbs::uri_for(&raw), "file:///tmp/caf%E9.txt");
         assert_eq!(uri_to_path(&thumbs::uri_for(&raw)), Some(raw));
-        assert_eq!(split_quoted("drop \"/a b\" /c"), vec!["drop", "/a b", "/c"]);
+        assert_eq!(crate::script::split_quoted("drop \"/a b\" /c"), vec!["drop", "/a b", "/c"]);
     }
 }

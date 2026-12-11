@@ -1,0 +1,321 @@
+//! What floats over the window: the inline rename field, the context menu (240 wide, opens at the pointer and
+//! flips left / up at the window's edge), the copy progress toast, the message toast, the conflict and delete
+//! dialogs, and the drag preview.
+use super::style::{bg, floating, icon_button, label, medium, pill, semibold};
+use crate::app::{App, ContextMenu, MenuAction, Message, RENAME_ID};
+use crate::ops::Choice;
+use crate::places::human_size;
+use crate::ui::file_view::Mode;
+use crate::ui::{progress, tiles};
+use iced::widget::{button, checkbox, column, container, mouse_area, opaque, pin, row, stack, text_input, Column, Space};
+use iced::{border, Alignment, Background, Border, Color, Element, Length, Padding, Point, Shadow, Theme};
+use minice_glass::motion::{self, progress as eased};
+use minice_glass::{glyph, titlebar};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+pub const MENU_W: f32 = 240.0;
+pub const MENU_IN: Duration = Duration::from_millis(160);
+const ITEM_H: f32 = 34.0;
+const SEP_H: f32 = 9.0;
+const TOAST_W: f32 = 340.0;
+
+/// One menu line: an action with its glyph and shortcut, or a separator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    Act { glyph: &'static str, label: &'static str, keys: &'static str, action: MenuAction, danger: bool },
+    Sep,
+}
+
+const fn act(glyph: &'static str, label: &'static str, keys: &'static str, action: MenuAction) -> Item {
+    Item::Act { glyph, label, keys, action, danger: false }
+}
+
+/// The handoff's menu for a file or a folder; the background menu for empty space (not designed: the same look).
+pub fn menu_items(on_item: bool, on_dir: bool, in_trash: bool, mode: Mode, show_hidden: bool) -> Vec<Item> {
+    use MenuAction as A;
+    if !on_item {
+        return vec![
+            act(glyph::NEW_TAB, "New folder", "Ctrl+Shift+N", A::NewFolder),
+            act(glyph::COPY, "Paste", "Ctrl+V", A::Paste),
+            act(glyph::TERMINAL, "Open terminal here", "", A::Terminal),
+            Item::Sep,
+            if mode == Mode::Grid { act(glyph::LIST, "View as list", "Ctrl+2", A::ViewList) } else { act(glyph::GRID, "View as grid", "Ctrl+1", A::ViewGrid) },
+            act(glyph::INFO, if show_hidden { "Hide hidden files" } else { "Show hidden files" }, "Ctrl+H", A::ToggleHidden),
+        ];
+    }
+    let mut v = vec![act(glyph::OPEN_WITH, "Open", "Enter", A::Open)];
+    if on_dir {
+        v.push(act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab));
+        v.push(act(glyph::TERMINAL, "Open terminal here", "", A::Terminal));
+    } else {
+        v.push(act(glyph::OPEN_WITH, "Open with\u{2026}", "", A::OpenWith));
+        v.push(act(glyph::ZIP, "Compress", "", A::Compress));
+    }
+    v.extend([
+        Item::Sep,
+        act(glyph::COPY, "Copy", "Ctrl+C", A::Copy),
+        act(glyph::CUT, "Cut", "Ctrl+X", A::Cut),
+        act(glyph::RENAME, "Rename", "F2", A::Rename),
+        act(glyph::LINK, "Copy path", "Ctrl+Alt+C", A::CopyPath),
+        Item::Sep,
+        act(glyph::INFO, "Properties", "Alt+Enter", A::Properties),
+        Item::Sep,
+    ]);
+    v.push(if in_trash {
+        Item::Act { glyph: glyph::TRASH, label: "Delete permanently", keys: "Del", action: A::DeletePermanently, danger: true }
+    } else {
+        Item::Act { glyph: glyph::TRASH, label: "Move to Trash", keys: "Del", action: A::Trash, danger: true }
+    });
+    v
+}
+
+pub fn menu_height(items: &[Item]) -> f32 {
+    let n = items.len() as f32;
+    12.0 + items.iter().map(|i| if *i == Item::Sep { SEP_H } else { ITEM_H }).sum::<f32>() + (n - 1.0).max(0.0)
+}
+
+/// Where the menu opens: at the pointer, flipped left / up when it would leave the window (4 px margin).
+pub fn menu_origin(at: Point, size: (f32, f32), window: (f32, f32)) -> Point {
+    let (w, h) = size;
+    let x = if at.x + w + 4.0 > window.0 { (at.x - w).max(4.0) } else { at.x };
+    let y = if at.y + h + 4.0 > window.1 { (at.y - h).max(4.0) } else { at.y };
+    Point::new(x, y)
+}
+
+fn menu<'a>(app: &'a App, cm: &ContextMenu, now: Instant) -> Element<'a, Message> {
+    let p = eased(cm.opened, MENU_IN, now);
+    let t = &app.glass.tokens.faded(p);
+    let items = menu_items(cm.on_item, cm.on_dir, app.in_trash(), app.mode, app.show_hidden);
+    let mut col = Column::new().spacing(1);
+    for it in &items {
+        match *it {
+            Item::Sep => col = col.push(container(container(Space::new()).width(Length::Fill).height(1).style({
+                let c = t.white(0.08);
+                move |_| container::Style { background: bg(c), ..Default::default() }
+            })).padding([4, 8])),
+            Item::Act { glyph: g, label: l, keys, action, danger } => {
+                let (ink, sub) = if danger { (t.danger_text, t.danger_text) } else { (t.ink, t.muted) };
+                let hover = t.white(0.08);
+                let line = row![glyph::icon(g, 18.0, 1.6, if danger { ink } else { t.muted }), label(l, 14.0, ink).width(Length::Fill), label(keys, 12.0, sub)].spacing(12).align_y(Alignment::Center);
+                col = col.push(button(container(line).center_y(Length::Fill).padding([0, 10])).width(Length::Fill).height(ITEM_H).padding(0).on_press(Message::Menu(action)).style(move |_: &Theme, st| button::Style {
+                    background: if matches!(st, button::Status::Hovered | button::Status::Pressed) { bg(hover) } else { None },
+                    text_color: ink,
+                    border: border::rounded(10),
+                    shadow: Shadow::default(),
+                    snap: true,
+                }));
+            }
+        }
+    }
+    let h = menu_height(&items);
+    let o = menu_origin(cm.at, (MENU_W, h), (app.win_size.width, app.win_size.height));
+    let style = floating(t, 16.0);
+    let lift = 4.0 * (1.0 - p);
+    pin(opaque(container(col).padding(6).width(MENU_W).style(move |_| style))).x(o.x).y(o.y + if o.y < cm.at.y { lift } else { -lift }).into()
+}
+
+/// "1.2 GB of 3.4 GB · 48 s left"
+pub fn progress_text(done: u64, total: u64, items_done: u64, items_total: u64, elapsed: Duration, preparing: bool) -> String {
+    if preparing && total == 0 {
+        return "Preparing\u{2026}".into();
+    }
+    if total == 0 {
+        return format!("{items_done} of {items_total} items");
+    }
+    let mut s = format!("{} of {}", human_size(done), human_size(total));
+    let secs = elapsed.as_secs_f64();
+    if done > 0 && secs > 0.5 && done < total {
+        let left = (total - done) as f64 / (done as f64 / secs);
+        s.push_str(" \u{b7} ");
+        s.push_str(&if left < 60.0 { format!("{} s left", left.ceil() as u64) } else if left < 3600.0 { format!("{} min left", (left / 60.0).ceil() as u64) } else { format!("{:.1} h left", left / 3600.0) });
+    }
+    s
+}
+
+fn copy_toast(app: &App, now: Instant) -> Option<Element<'_, Message>> {
+    let v = app.motion.toast.value(now);
+    if v <= 0.001 {
+        return None;
+    }
+    let job = app.toast_job()?;
+    let t = &app.glass.tokens.faded(v);
+    let pr = &job.progress;
+    let paused = job.pause.load(Ordering::Relaxed);
+    let detail = progress_text(
+        pr.done_bytes.load(Ordering::Relaxed),
+        pr.total_bytes.load(Ordering::Relaxed),
+        pr.done_items.load(Ordering::Relaxed),
+        pr.total_items.load(Ordering::Relaxed),
+        job.started.elapsed(),
+        pr.preparing.load(Ordering::Relaxed),
+    );
+    let detail = if paused { "Paused".to_string() } else { detail };
+    let (soft, accent) = (t.accent_soft, t.accent);
+    let g = match job.kind {
+        "move" => glyph::CUT,
+        "compress" => glyph::ZIP,
+        _ => glyph::COPY,
+    };
+    let badge = container(glyph::icon(g, 18.0, 1.6, accent)).width(36).height(36).center(36).style(move |_| container::Style { background: bg(soft), border: border::rounded(11), ..Default::default() });
+    let title = job.title.replace(['\u{201C}', '\u{201D}'], "");
+    let words = column![medium(title, 14.0, t.ink).wrapping(iced::widget::text::Wrapping::None), label(detail, 12.0, t.muted)].width(Length::Fill).clip(true);
+    let head = row![
+        badge,
+        words,
+        icon_button(if paused { glyph::PLAY } else { glyph::PAUSE }, 16.0, 1.8, t.ink, Some(Message::PauseJob(job.id)), 30.0, None, t),
+        icon_button(glyph::CLOSE, 16.0, 1.8, t.ink, Some(Message::CancelJob(job.id)), 30.0, None, t),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    let bar = progress::bar(pr.fraction(), t.accent, t.white(0.09), job.started);
+    let style = floating(t, 18.0);
+    let card = container(column![head, bar].spacing(12)).padding(14).width(TOAST_W).style(move |_| style);
+    let right = app.win_size.width - app.pane_right() + 20.0;
+    let rise = 12.0 * (1.0 - v);
+    Some(container(opaque(card)).width(Length::Fill).height(Length::Fill).align_x(Alignment::End).align_y(Alignment::End).padding(Padding { top: 0.0, right, bottom: 56.0 - rise, left: 0.0 }).into())
+}
+
+fn dialog<'a>(app: &'a App, tile: Element<'a, Message>, title: String, body: String, extra: Option<Element<'a, Message>>, buttons: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    let t = &app.glass.tokens;
+    let mut col = column![tile, semibold(title, 15.0, t.ink).wrapping(iced::widget::text::Wrapping::WordOrGlyph), label(body, 13.0, t.muted).wrapping(iced::widget::text::Wrapping::WordOrGlyph)].spacing(10).align_x(Alignment::Center);
+    if let Some(e) = extra {
+        col = col.push(e);
+    }
+    col = col.push(Space::new().height(4)).push(row(buttons).spacing(6));
+    let style = floating(t, 20.0);
+    let card = container(col).padding(20).width(380).style(move |_| style);
+    let dim = Color { a: 0.35, ..Color::BLACK };
+    let r = app.glass.radius();
+    opaque(container(card).center(Length::Fill).style(move |_| container::Style { background: bg(dim), border: border::rounded(r), ..Default::default() }))
+}
+
+fn conflict<'a>(app: &'a App, c: &'a crate::ops::Conflict) -> Element<'a, Message> {
+    let t = &app.glass.tokens;
+    let name = c.dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let place = c.dst.parent().map(|p| app.dir_name(p)).unwrap_or_else(|| "/".into());
+    let title = format!("\u{201C}{name}\u{201D} already exists in {place}");
+    let body = if c.dst_is_dir { "Replacing it moves the existing folder and everything in it to the Trash.".to_string() } else { "Replacing it moves the existing item to the Trash.".to_string() };
+    let kind = crate::kind::from_name(&name).unwrap_or(crate::kind::Kind::Generic);
+    let (hue, g) = tiles::tile(kind, &name, c.dst_is_dir, tiles::Special::None);
+    let tile = titlebar::tile(t, hue, g, 52.0, 15.0, 24.0, true).into();
+    let extra: Option<Element<'_, Message>> = (c.remaining > 0).then(|| checkbox(app.apply_all).label(format!("Apply to all ({} more)", c.remaining)).on_toggle(Message::ApplyAll).size(15).text_size(13).into());
+    let b = |l: &str, ch: Choice, primary: bool| -> Element<'_, Message> {
+        if primary {
+            pill(l.into(), Message::Answer(ch), t.accent, t.on_accent, true, true, t)
+        } else {
+            pill(l.into(), Message::Answer(ch), t.field, t.ink, false, true, t)
+        }
+    };
+    dialog(app, tile, title, body, extra, vec![b("Stop", Choice::Cancel, false), b("Skip", Choice::Skip, false), b("Keep both", Choice::KeepBoth, false), b("Replace", Choice::Replace, true)])
+}
+
+fn delete<'a>(app: &'a App, n: usize, first: String) -> Element<'a, Message> {
+    let t = &app.glass.tokens;
+    let title = if n == 1 { format!("Delete \u{201C}{first}\u{201D}?") } else { format!("Delete {n} items?") };
+    let tile = titlebar::tile(t, "strawberry", glyph::TRASH, 52.0, 15.0, 24.0, true).into();
+    let buttons = vec![pill("Cancel".into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill("Delete".into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
+    dialog(app, tile, title, "It will be gone for good: this cannot be undone.".into(), None, buttons)
+}
+
+pub fn view(app: &App, now: Instant) -> Vec<Element<'_, Message>> {
+    let t = &app.glass.tokens;
+    let mut v: Vec<Element<'_, Message>> = Vec::new();
+    // inline rename over the label
+    if let Some((idx, name)) = &app.renaming {
+        if let Some(pos) = app.listing.position(*idx) {
+            let mut r = app.geom.get().label_rect(pos);
+            if app.mode == Mode::Grid {
+                // wider than the cell, centred on it, so a long name is readable while editing
+                let w = 230.0f32;
+                r.x = (r.x + r.width / 2.0 - w / 2.0).max(crate::ui::SIDEBAR_W + 4.0);
+                r.width = w;
+            }
+            let (menu, ink, accent, muted) = (t.menu, t.ink, t.accent, t.muted);
+            let input = text_input("", name).id(RENAME_ID).on_input(Message::RenameInput).on_submit(Message::RenameCommit).size(13).padding([4, 6]).width(r.width).style(move |_: &Theme, _| text_input::Style {
+                background: Background::Color(menu),
+                border: Border { radius: 8.0.into(), width: 2.0, color: accent },
+                icon: ink,
+                placeholder: muted,
+                value: ink,
+                selection: Color { a: 0.45, ..accent },
+            });
+            v.push(pin(input).x(r.x).y(r.y).into());
+        }
+    }
+    if let Some(cm) = &app.context {
+        // a click anywhere else closes the menu (and does nothing else)
+        v.push(opaque(mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(Message::CloseMenus).on_right_press(Message::CloseMenus)));
+        v.push(menu(app, cm, now));
+    }
+    if let Some(d) = app.drag.as_ref().filter(|d| !d.external) {
+        let (hue, g) = match &d.lead {
+            Some((is_dir, kind, name)) => tiles::tile(*kind, name, *is_dir, tiles::Special::None),
+            None => ("silver", glyph::DOC),
+        };
+        let mut prev = stack![container(titlebar::tile(t, hue, g, 52.0, 15.0, 24.0, true)).padding(4)];
+        if d.paths.len() > 1 {
+            let (a, on) = (t.accent, t.on_accent);
+            prev = prev.push(pin(container(semibold(d.paths.len().to_string(), 11.0, on)).padding([1, 6]).style(move |_| container::Style { background: bg(a), border: border::rounded(9), ..Default::default() })).x(40).y(0));
+        }
+        if d.copy {
+            let g2 = minice_glass::tokens::hue("matcha").0;
+            prev = prev.push(pin(container(semibold("+", 12.0, Color::WHITE)).padding([0, 5]).style(move |_| container::Style { background: bg(g2), border: border::rounded(9), ..Default::default() })).x(0).y(40));
+        }
+        v.push(pin(prev.width(64).height(64)).x(d.pos.x - 30.0).y(d.pos.y - 34.0).into());
+    }
+    if let Some(c) = copy_toast(app, now) {
+        v.push(c);
+    }
+    if let Some((msg, born)) = &app.toast {
+        let p = motion::progress(*born, Duration::from_millis(320), now);
+        let tf = t.faded(p);
+        let style = floating(&tf, 18.0);
+        let pill = container(label(msg.as_str(), 13.0, tf.ink)).padding([9, 16]).style(move |_| style);
+        let up = if app.toast_job().is_some() && app.motion.toast.target() > 0.0 { 56.0 + 100.0 } else { 56.0 };
+        v.push(container(pill).width(Length::Fill).height(Length::Fill).align_x(Alignment::Center).align_y(Alignment::End).padding(Padding { bottom: up - 12.0 * (1.0 - p), left: crate::ui::SIDEBAR_W, ..Padding::ZERO }).into());
+    }
+    if let Some(c) = app.conflicts.front() {
+        v.push(conflict(app, &c.conflict));
+    } else if let Some(p) = &app.confirm_delete {
+        v.push(delete(app, p.len(), p.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menus_match_the_handoff() {
+        let names = |v: &[Item]| v.iter().map(|i| if let Item::Act { label, .. } = i { *label } else { "-" }).collect::<Vec<_>>();
+        let file = menu_items(true, false, false, Mode::Grid, false);
+        assert_eq!(names(&file), vec!["Open", "Open with\u{2026}", "Compress", "-", "Copy", "Cut", "Rename", "Copy path", "-", "Properties", "-", "Move to Trash"]);
+        let dir = menu_items(true, true, false, Mode::Grid, false);
+        assert_eq!(names(&dir)[..3], ["Open", "Open in new tab", "Open terminal here"]);
+        assert!(matches!(file.last(), Some(Item::Act { danger: true, .. })));
+        let trash = menu_items(true, false, true, Mode::Grid, false);
+        assert!(matches!(trash.last(), Some(Item::Act { action: MenuAction::DeletePermanently, .. })));
+        // 9 items, 3 rules, 11 gaps, 12 padding
+        assert_eq!(menu_height(&file), 12.0 + 9.0 * ITEM_H + 3.0 * SEP_H + 11.0);
+    }
+
+    #[test]
+    fn menu_flips_at_the_edges() {
+        let w = (1180.0, 740.0);
+        assert_eq!(menu_origin(Point::new(700.0, 100.0), (240.0, 350.0), w), Point::new(700.0, 100.0));
+        assert_eq!(menu_origin(Point::new(1000.0, 100.0), (240.0, 350.0), w), Point::new(760.0, 100.0));
+        assert_eq!(menu_origin(Point::new(500.0, 600.0), (240.0, 350.0), w), Point::new(500.0, 250.0));
+        assert_eq!(menu_origin(Point::new(100.0, 300.0), (240.0, 900.0), w).y, 4.0, "taller than the window: from the top");
+    }
+
+    #[test]
+    fn progress_line() {
+        let gb = 1_000_000_000;
+        assert_eq!(progress_text(1_200_000_000, 3_400_000_000, 1, 3, Duration::from_secs(26), false), "1.2 GB of 3.4 GB \u{b7} 48 s left");
+        assert_eq!(progress_text(gb, 10 * gb, 0, 1, Duration::from_secs(60), false), "1.0 GB of 10 GB \u{b7} 9 min left");
+        assert_eq!(progress_text(0, 0, 0, 0, Duration::ZERO, true), "Preparing\u{2026}");
+        assert_eq!(progress_text(0, 0, 2, 5, Duration::ZERO, false), "2 of 5 items");
+    }
+}

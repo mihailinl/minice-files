@@ -1,0 +1,98 @@
+//! The information panel (270 wide, slides in from the right): a 168 px preview (the big tile, the picture, or the
+//! first lines of a text file fading out), the name and kind, the facts, and Open plus a second action.
+use super::style::{bg, label, pill, semibold};
+use crate::app::{App, MenuAction, Message};
+use crate::info::{tilde, Preview};
+use crate::places::human_size;
+use crate::ui::file_view::date_text;
+use crate::ui::tiles;
+use crate::ui::INFO_W;
+use iced::widget::{column, container, image, row, text, Column, Space};
+use iced::{Alignment, Border, Color, Element, Length, Padding};
+use minice_glass::fonts::MONO;
+use minice_glass::{titlebar, Tokens};
+
+const PREVIEW_H: f32 = 168.0;
+
+fn fact<'a>(k: &'a str, v: String, mono: bool, color: Color, t: &Tokens) -> Element<'a, Message> {
+    let value = text(v).size(if mono { 12 } else { 13 }).color(color).align_x(iced::alignment::Horizontal::Right).width(Length::Fill);
+    let value = if mono { value.font(MONO) } else { value };
+    row![label(k, 13.0, t.muted), value].spacing(12).align_y(Alignment::Center).into()
+}
+
+/// `v` is the slide-in progress (0..1): the panel fades in from 14 px to the right.
+pub fn view(app: &App, v: f32) -> Element<'_, Message> {
+    let t = &app.glass.tokens.faded(v);
+    let (path, kind) = app.info_target();
+    let info = app.info.as_ref().filter(|i| i.path == path);
+    let home = crate::ops::trash::home_dir();
+    let name = if path == app.listing.dir { app.title() } else { path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
+    let is_dir = info.map(|i| i.is_dir).unwrap_or(kind == crate::kind::Kind::Folder);
+    let kind_label = kind.label_for(&name, is_dir);
+
+    // preview
+    let special = app.places.iter().find(|p| p.path == path).and_then(|p| tiles::special_of(p.icon)).unwrap_or(tiles::Special::None);
+    let (hue, g) = tiles::tile(kind, &name, is_dir, special);
+    let big: Element<'_, Message> = titlebar::tile(t, hue, g, 92.0, 26.0, 40.0, true).into();
+    let inner: Element<'_, Message> = match info.map(|i| &i.preview) {
+        Some(Preview::Image(h)) => image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Cover).border_radius(16.0).opacity(v).into(),
+        Some(Preview::Text(lines)) => {
+            let mut col = Column::new();
+            let fade_from = 168.0 * 0.70;
+            for (i, l) in lines.iter().enumerate() {
+                // a CSS mask from 70 % of the height down: each line fades by where it sits
+                let y = 14.0 + i as f32 * 17.6 + 8.8;
+                let a = if y < fade_from { 1.0 } else { (1.0 - (y - fade_from) / (PREVIEW_H - fade_from)).clamp(0.0, 1.0) };
+                if a <= 0.0 {
+                    break;
+                }
+                let c = Color { a: t.ink.a * 0.8 * a, ..t.ink };
+                col = col.push(text(l.clone()).size(11).font(MONO).color(c).line_height(iced::Pixels(17.6)).wrapping(text::Wrapping::None));
+            }
+            container(col).padding([14, 16]).width(Length::Fill).height(Length::Fill).clip(true).into()
+        }
+        _ => container(big).center(Length::Fill).into(),
+    };
+    let (shade, ring) = (Color { a: 0.28 * v, ..Color::BLACK }, t.white(0.06));
+    let preview = container(inner).height(PREVIEW_H).width(Length::Fill).clip(true).style(move |_| container::Style { background: bg(shade), border: Border { radius: 16.0.into(), width: 1.0, color: ring }, ..Default::default() });
+
+    let title = column![semibold(name, 16.0, t.ink).wrapping(text::Wrapping::WordOrGlyph), label(kind_label, 12.0, t.muted)].spacing(2);
+
+    let mut facts = Column::new().spacing(8);
+    if let Some(i) = info {
+        if i.is_dir {
+            if let Some(n) = i.items {
+                facts = facts.push(fact("Contents", if n == 1 { "1 item".into() } else { format!("{n} items") }, false, t.ink, t));
+            }
+        } else if let Some(s) = i.size {
+            facts = facts.push(fact("Size", human_size(s), false, t.ink, t));
+        }
+        if let Some((w, h)) = i.dims {
+            facts = facts.push(fact("Dimensions", format!("{w} \u{d7} {h}"), false, t.ink, t));
+        }
+        facts = facts.push(fact("Modified", date_text(i.mtime), false, t.ink, t));
+        if let Some((branch, changed)) = &i.git {
+            let v = if *changed > 0 { format!("{branch} \u{b7} {changed} changed") } else { branch.clone() };
+            facts = facts.push(fact("Git", v, false, t.accent, t));
+        }
+    }
+    let loc = path.parent().map(|p| tilde(p, &home)).unwrap_or_else(|| "/".into());
+    facts = facts.push(fact("Location", loc, true, t.ink, t));
+
+    let second: Element<'_, Message> = if is_dir {
+        pill("Terminal".into(), Message::Menu(MenuAction::Terminal), t.field, t.ink, false, false, t)
+    } else {
+        pill("Open with".into(), Message::Menu(MenuAction::OpenWith), t.field, t.ink, false, false, t)
+    };
+    let open: Element<'_, Message> = if path == app.listing.dir {
+        // the shown folder is open already: the panel's main action is the terminal
+        Space::new().width(Length::Fill).into()
+    } else {
+        pill("Open".into(), Message::Menu(MenuAction::Open), t.accent, t.on_accent, true, true, t)
+    };
+    let buttons = row![open, second].spacing(6);
+
+    let body = column![preview, title, facts, Space::new().height(Length::Fill), buttons].spacing(14);
+    let slide = 14.0 * (1.0 - v);
+    container(body).width(INFO_W).height(Length::Fill).padding(Padding { top: 0.0, right: 6.0, bottom: 6.0, left: 14.0 + slide }).into()
+}

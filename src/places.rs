@@ -1,4 +1,5 @@
-//! Sidebar places: XDG user dirs (Favorites) and mounted volumes (Locations) with free space.
+//! Sidebar places: home, the XDG user dirs and ~/Projects (Places), mounted volumes with free space (Devices) and
+//! network mounts (Network).
 //! Read on a worker thread (statvfs on a dead network mount can hang; the UI never waits for it).
 use std::path::{Path, PathBuf};
 
@@ -11,8 +12,11 @@ pub enum PlaceIcon {
     Pictures,
     Music,
     Videos,
+    Projects,
     Root,
     Drive,
+    Removable,
+    Network,
     Trash,
 }
 
@@ -61,6 +65,10 @@ pub fn favorites(home: &Path, config: &Path) -> Vec<Place> {
             v.push(Place { name: name.into(), path: p, icon, space: None });
         }
     }
+    let projects = home.join("Projects");
+    if projects.is_dir() {
+        v.push(Place { name: "Projects".into(), path: projects, icon: PlaceIcon::Projects, space: None });
+    }
     v
 }
 
@@ -81,10 +89,15 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Mount points shown under Locations: `/` plus user-facing mounts under /run/media, /media and /mnt
-/// (with real filesystems; no bind duplicates of the same source).
-pub fn parse_mounts(mountinfo: &str) -> Vec<(PathBuf, String)> {
-    let mut v: Vec<(PathBuf, String)> = Vec::new();
+/// Network filesystems (shown under Network).
+pub fn is_network_fs(fstype: &str) -> bool {
+    matches!(fstype, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "fuse.sshfs" | "sshfs" | "fuse.rclone" | "9p" | "afs" | "ceph" | "fuse.gvfsd-fuse" | "davfs" | "fuse.davfs2")
+}
+
+/// Mount points shown under Devices and Network: `/` plus user-facing mounts under /run/media, /media and /mnt
+/// (with real filesystems; no bind duplicates of the same source): (mount point, name, fstype).
+pub fn parse_mounts(mountinfo: &str) -> Vec<(PathBuf, String, String)> {
+    let mut v: Vec<(PathBuf, String, String)> = Vec::new();
     let mut seen_src = std::collections::HashSet::new();
     for line in mountinfo.lines() {
         let f: Vec<&str> = line.split(' ').collect();
@@ -106,8 +119,8 @@ pub fn parse_mounts(mountinfo: &str) -> Vec<(PathBuf, String)> {
             continue;
         }
         let name = if mp == "/" { "System".to_string() } else { Path::new(&mp).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mp.clone()) };
-        if !v.iter().any(|(p, _)| p == Path::new(&mp)) {
-            v.push((PathBuf::from(mp), name));
+        if !v.iter().any(|(p, _, _)| p == Path::new(&mp)) {
+            v.push((PathBuf::from(mp), name, fstype.to_string()));
         }
     }
     v
@@ -128,12 +141,21 @@ pub fn locations() -> Vec<Place> {
     let mi = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     parse_mounts(&mi)
         .into_iter()
-        .map(|(path, name)| {
-            let icon = if path == Path::new("/") { PlaceIcon::Root } else { PlaceIcon::Drive };
-            let space = space(&path);
+        .map(|(path, name, fstype)| {
+            let icon = if path == Path::new("/") {
+                PlaceIcon::Root
+            } else if is_network_fs(&fstype) {
+                PlaceIcon::Network
+            } else if path.starts_with("/run/media") || path.starts_with("/media") {
+                PlaceIcon::Removable
+            } else {
+                PlaceIcon::Drive
+            };
+            // statvfs on a dead network mount can hang this worker for minutes: no free space for those
+            let space = if icon == PlaceIcon::Network { None } else { space(&path) };
             Place { name, path, icon, space }
         })
-        .filter(|p| p.space.map(|(_, t)| t > 0).unwrap_or(false))
+        .filter(|p| p.icon == PlaceIcon::Network || p.space.map(|(_, t)| t > 0).unwrap_or(false))
         .collect()
 }
 
@@ -179,10 +201,12 @@ mod tests {
 31 22 8:1 / /mnt/Storage rw - ext4 /dev/sda1 rw
 32 22 8:17 / /run/media/u/My\\040Stick rw - vfat /dev/sdb1 rw
 33 22 0:40 / /mnt/tmp rw - tmpfs tmpfs rw
+34 22 0:41 / /mnt/server rw - nfs4 srv:/export rw
 ";
         let v = parse_mounts(mi);
-        let names: Vec<&str> = v.iter().map(|(_, n)| n.as_str()).collect();
-        assert_eq!(names, vec!["System", "Storage", "My Stick"]);
+        let names: Vec<&str> = v.iter().map(|(_, n, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["System", "Storage", "My Stick", "server"]);
+        assert!(is_network_fs(&v[3].2) && !is_network_fs(&v[1].2));
         assert_eq!(v[2].0, PathBuf::from("/run/media/u/My Stick"));
     }
 

@@ -1,0 +1,121 @@
+//! The sidebar (218 wide): Places, Devices with a 3 px usage meter, Network, and the Trash pinned to the bottom. The
+//! active row has a white 11 % plate and an accent glyph. [`rows`] gives the same rows' positions for drop hit tests.
+use super::style::{bg, label};
+use crate::app::{App, Message};
+use crate::places::Place;
+use crate::ui::tiles::place_glyph;
+use crate::ui::{BODY_PAD, HEADER_H, SIDEBAR_W, TABS_H};
+use iced::widget::{button, column, container, row, Column, Space};
+use iced::{border, Alignment, Border, Color, Element, Length, Padding, Shadow, Theme};
+use minice_glass::glyph;
+
+const FIRST_LABEL_H: f32 = 28.0;
+const LABEL_H: f32 = 36.0;
+const ROW_H: f32 = 32.0;
+const DEVICE_H: f32 = 40.0;
+const GAP: f32 = 1.0;
+/// The column's bottom padding.
+const PAD_B: f32 = 4.0;
+
+/// (window y of the row's top, row height, place) for every row, in drawing order.
+pub fn rows(app: &App) -> Vec<(f32, f32, &Place)> {
+    let mut y = HEADER_H + TABS_H + FIRST_LABEL_H;
+    let mut out = Vec::new();
+    for p in &app.places {
+        out.push((y, ROW_H, p));
+        y += ROW_H + GAP;
+    }
+    if !app.devices.is_empty() {
+        y += LABEL_H;
+        for p in &app.devices {
+            out.push((y, DEVICE_H, p));
+            y += DEVICE_H + GAP;
+        }
+    }
+    if !app.network.is_empty() {
+        y += LABEL_H;
+        for p in &app.network {
+            out.push((y, ROW_H, p));
+            y += ROW_H + GAP;
+        }
+    }
+    out
+}
+
+/// The Trash row's top (window y): pinned above the bottom padding.
+pub fn trash_y(app: &App) -> f32 {
+    app.win_size.height - BODY_PAD - PAD_B - ROW_H
+}
+
+fn section<'a>(title: &'a str, first: bool, muted: Color) -> Element<'a, Message> {
+    container(label(title, 12.0, muted)).height(if first { FIRST_LABEL_H } else { LABEL_H }).padding(Padding { top: if first { 4.0 } else { 12.0 }, right: 10.0, bottom: 6.0, left: 10.0 }).into()
+}
+
+fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, meter: Option<f32>) -> Element<'a, Message> {
+    let t = &app.glass.tokens;
+    let current = app.listing.dir == p.path;
+    let target = app.drag.as_ref().map(|d| d.pos).or(app.drop_hover).is_some_and(|pos| {
+        pos.x <= SIDEBAR_W && rows(app).iter().chain(std::iter::once(&(trash_y(app), ROW_H, &app.trash_place))).any(|(y, rh, pl)| pl.path == p.path && pos.y >= *y && pos.y < *y + *rh)
+    });
+    let icon_c = if current { t.accent } else { t.muted };
+    let name = label(p.name.as_str(), 14.0, t.ink).width(Length::Fill);
+    let text: Element<'_, Message> = match meter {
+        Some(f) => {
+            let (fill, track) = (t.accent, t.white(0.10));
+            let bar = row![
+                container(Space::new()).width(Length::FillPortion(((f * 1000.0) as u16).max(1))).height(3).style(move |_| container::Style { background: bg(fill), border: border::rounded(2), ..Default::default() }),
+                container(Space::new()).width(Length::FillPortion((((1.0 - f) * 1000.0) as u16).max(1))).height(3).style(move |_| container::Style { background: bg(track), border: border::rounded(2), ..Default::default() }),
+            ];
+            column![name, bar].spacing(4).width(Length::Fill).into()
+        }
+        None => name.into(),
+    };
+    let content = row![glyph::icon(place_glyph(p.icon), 18.0, 1.6, icon_c), text].spacing(10).align_y(Alignment::Center);
+    let (plate, hover, accent) = (t.white(0.11), t.white(0.06), t.accent);
+    button(container(content).center_y(Length::Fill).padding([0, 10]))
+        .width(Length::Fill)
+        .height(h)
+        .padding(0)
+        .on_press(Message::Navigate(p.path.clone()))
+        .style(move |_: &Theme, st| button::Style {
+            background: if target {
+                bg(Color { a: 0.22, ..accent })
+            } else if current {
+                bg(plate)
+            } else if matches!(st, button::Status::Hovered | button::Status::Pressed) {
+                bg(hover)
+            } else {
+                None
+            },
+            text_color: Color::WHITE,
+            border: Border { radius: 10.0.into(), width: if target { 1.0 } else { 0.0 }, color: accent },
+            shadow: Shadow::default(),
+            snap: true,
+        })
+        .into()
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let t = &app.glass.tokens;
+    let mut col = Column::new().spacing(GAP).width(Length::Fill);
+    col = col.push(section("Places", true, t.muted));
+    for p in &app.places {
+        col = col.push(place_row(app, p, ROW_H, None));
+    }
+    if !app.devices.is_empty() {
+        col = col.push(section("Devices", false, t.muted));
+        for p in &app.devices {
+            let used = p.space.map(|(free, total)| if total > 0 { 1.0 - free as f32 / total as f32 } else { 0.0 }).unwrap_or(0.0);
+            col = col.push(place_row(app, p, DEVICE_H, Some(used.clamp(0.0, 1.0))));
+        }
+    }
+    if !app.network.is_empty() {
+        col = col.push(section("Network", false, t.muted));
+        for p in &app.network {
+            col = col.push(place_row(app, p, ROW_H, None));
+        }
+    }
+    col = col.push(Space::new().height(Length::Fill));
+    col = col.push(place_row(app, &app.trash_place, ROW_H, None));
+    container(col).width(SIDEBAR_W).height(Length::Fill).padding(Padding { top: 0.0, right: 10.0, bottom: PAD_B, left: 10.0 }).clip(true).into()
+}

@@ -1,45 +1,64 @@
-//! The file view: ONE widget that lays out and draws only the visible rows (list) or cells (icons), with its
-//! own spring/momentum scrolling (minice-ui `scroll_physics`), hover and selection springs, rubber-band
-//! selection and a crossfade between modes. A 100k-entry folder costs the same per frame as a 100-entry one.
+//! The file view: ONE widget that lays out and draws only the visible rows (list) or cells (grid), with its
+//! own spring/momentum scrolling (minice-glass `scroll_physics`), hover and selection springs, rubber-band
+//! selection, a crossfade between modes and the items' entrance on every folder change (handoff §4 "Motion").
+//! A 100k-entry folder costs the same per frame as a 100-entry one.
 //!
 //! The widget never touches the filesystem. It reports intent (`ViewEvent`) and publishes its geometry
 //! through a shared cell so the app can hit-test drops and place the rename field.
-use crate::kind::Kind;
 use crate::model::{Listing, SortKey, F_HIDDEN, F_LINK};
-use crate::ui::icons::{Icons, Special};
-use crate::ui::{HAIRLINE, ICON_BACKING, SEL_INACTIVE, ZEBRA};
+use crate::ui::tiles::{self, Special};
 use iced::advanced::image::Renderer as _;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
-use iced::advanced::svg::Renderer as _;
 use iced::advanced::text::{self, Renderer as _};
 use iced::advanced::widget::{tree, Tree};
 use iced::advanced::{Clipboard, Shell, Widget};
 use iced::keyboard::Modifiers;
 use iced::mouse::{self, Cursor, ScrollDelta};
 use iced::{alignment, keyboard, touch, window, Border, Color, Element, Event, Font, Length, Pixels, Point, Radians, Rectangle, Size, Vector};
-use minice_ui::scroll_physics::{Physics, LINE_PX};
-use minice_ui::spring::Spring;
-use minice_ui::squircle::{self, Radii};
-use minice_ui::text_fit::Fitter;
-use minice_ui::theme::{rgba, with_alpha, ACCENT, FONT, FONT_MEDIUM, TEXT, TEXT_SECONDARY};
+use minice_glass::color::alpha as with_alpha;
+use minice_glass::fonts::{MEDIUM, SANS};
+use minice_glass::scroll_physics::{Physics, LINE_PX};
+use minice_glass::spring::Spring;
+use minice_glass::text_fit::Fitter;
+use minice_glass::{glyph, motion, titlebar, Tokens};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub const HEADER_H: f32 = 28.0;
-pub const ROW_H: f32 = 24.0;
-pub const ICON: f32 = 64.0;
-pub const CELL_W: f32 = 108.0;
-pub const CELL_H: f32 = 118.0;
+/// List: sticky header, row pitch (38 + a 1 px rule), the small tile.
+pub const HEADER_H: f32 = 36.0;
+pub const ROW_H: f32 = 39.0;
+const LIST_TILE: f32 = 24.0;
+/// Grid: padding, gap, and the cell at tile size 64 (min 112 wide, 126 high: 10 + tile + 8 + two lines + 6).
 pub const GRID_PAD: f32 = 14.0;
-const LABEL_LINE: f32 = 16.0;
+pub const GAP: f32 = 6.0;
+pub const TILE: f32 = 64.0;
+const LABEL_LINE: f32 = 17.5;
 const TEXT_SIZE: f32 = 13.0;
-const SMALL_ICON: f32 = 16.0;
 const FADE: Duration = Duration::from_millis(180);
 const THUMB_FADE: Duration = Duration::from_millis(220);
+const ENTER: Duration = Duration::from_millis(360);
+const ENTER_STEP: Duration = Duration::from_millis(22);
+const ENTER_CAP: Duration = Duration::from_millis(330);
 const DRAG_THRESHOLD: f32 = 5.0;
+
+/// Grid cell size for a tile size: (min width, height).
+pub fn cell_for(tile: f32) -> (f32, f32) {
+    (tile + 48.0, tile + 62.0)
+}
+
+/// Tile size for the zoom slider (0..1): 48 to 96, 64 at the middle third.
+pub fn tile_for_zoom(z: f32) -> f32 {
+    let z = z.clamp(0.0, 1.0);
+    if z <= 0.5 {
+        48.0 + (TILE - 48.0) * z / 0.5
+    } else {
+        TILE + (96.0 - TILE) * (z - 0.5) / 0.5
+    }
+    .round()
+}
 
 static TRACE_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
@@ -69,27 +88,49 @@ pub fn trace_ms() -> Option<f64> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     #[default]
-    Icons,
+    Grid,
     List,
 }
 
 /// Where things are, published every frame for the app's hit tests (window coordinates).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Geom {
     pub bounds: Rectangle,
     pub offset: f32,
     pub mode: Mode,
     pub cols: usize,
     pub cell_w: f32,
+    pub cell_h: f32,
+    pub tile: f32,
     pub count: usize,
-    pub gen: u64,
+}
+
+impl Default for Geom {
+    fn default() -> Self {
+        let (w, h) = cell_for(TILE);
+        Geom { bounds: Rectangle::default(), offset: 0.0, mode: Mode::Grid, cols: 1, cell_w: w, cell_h: h, tile: TILE, count: 0 }
+    }
+}
+
+/// The grid for a width: (columns, cell width).
+pub fn grid_columns(width: f32, tile: f32) -> (usize, f32) {
+    let (min_w, _) = cell_for(tile);
+    let avail = (width - 2.0 * GRID_PAD).max(min_w);
+    let cols = (((avail + GAP) / (min_w + GAP)).floor() as usize).max(1);
+    (cols, (avail - GAP * (cols - 1) as f32) / cols as f32)
 }
 
 impl Geom {
     fn top(&self) -> f32 {
         match self.mode {
             Mode::List => self.bounds.y + HEADER_H,
-            Mode::Icons => self.bounds.y + GRID_PAD,
+            Mode::Grid => self.bounds.y + GRID_PAD,
+        }
+    }
+    fn pitch(&self) -> f32 {
+        match self.mode {
+            Mode::List => ROW_H,
+            Mode::Grid => self.cell_h + GAP,
         }
     }
     /// Order position under a window point.
@@ -102,51 +143,70 @@ impl Geom {
                 let row = ((p.y - self.top() + self.offset) / ROW_H).floor();
                 (row >= 0.0 && (row as usize) < self.count).then_some(row as usize)
             }
-            Mode::Icons => {
+            Mode::Grid => {
                 let x = p.x - self.bounds.x - GRID_PAD;
                 if x < 0.0 || self.cols == 0 {
                     return None;
                 }
-                let col = (x / self.cell_w).floor() as usize;
-                let row = ((p.y - self.top() + self.offset) / CELL_H).floor();
+                let col = (x / (self.cell_w + GAP)).floor() as usize;
+                let row = ((p.y - self.top() + self.offset) / self.pitch()).floor();
                 if col >= self.cols || row < 0.0 {
                     return None;
                 }
                 let pos = row as usize * self.cols + col;
-                let r = self.item_rect(pos);
-                (pos < self.count && r.contains(p)).then_some(pos)
+                (pos < self.count && self.item_rect(pos).contains(p)).then_some(pos)
             }
         }
     }
-    /// The hit area of an item (list: the row; icons: icon + label block).
+    /// The hit area of an item (list: the row; grid: the cell).
     pub fn item_rect(&self, pos: usize) -> Rectangle {
         match self.mode {
-            Mode::List => Rectangle { x: self.bounds.x + 8.0, y: self.top() + pos as f32 * ROW_H - self.offset, width: self.bounds.width - 16.0, height: ROW_H },
-            Mode::Icons => {
+            Mode::List => Rectangle { x: self.bounds.x, y: self.top() + pos as f32 * ROW_H - self.offset, width: self.bounds.width, height: ROW_H - 1.0 },
+            Mode::Grid => {
                 let cols = self.cols.max(1);
                 let (row, col) = (pos / cols, pos % cols);
-                let x = self.bounds.x + GRID_PAD + col as f32 * self.cell_w;
-                let y = self.top() + row as f32 * CELL_H - self.offset;
-                Rectangle { x: x + (self.cell_w - CELL_W) / 2.0 + 2.0, y: y + 2.0, width: CELL_W - 4.0, height: CELL_H - 8.0 }
+                let x = self.bounds.x + GRID_PAD + col as f32 * (self.cell_w + GAP);
+                let y = self.top() + row as f32 * self.pitch() - self.offset;
+                Rectangle { x, y, width: self.cell_w, height: self.cell_h }
             }
         }
+    }
+    /// The tile of a grid cell.
+    pub fn tile_rect(&self, pos: usize) -> Rectangle {
+        let c = self.item_rect(pos);
+        Rectangle { x: (c.x + (c.width - self.tile) / 2.0).round(), y: c.y + 10.0, width: self.tile, height: self.tile }
     }
     /// Where the inline rename field goes.
     pub fn label_rect(&self, pos: usize) -> Rectangle {
         let r = self.item_rect(pos);
         match self.mode {
-            Mode::List => Rectangle { x: r.x + 30.0, y: r.y + 1.0, width: (name_col_width(self.bounds.width) - 40.0).max(80.0), height: ROW_H - 2.0 },
-            Mode::Icons => Rectangle { x: r.x - 6.0, y: r.y + 8.0 + ICON + 4.0, width: r.width + 12.0, height: 24.0 },
+            Mode::List => {
+                let c = columns(self.bounds);
+                Rectangle { x: c.name + 8.0 + LIST_TILE + 10.0 - 6.0, y: r.y + 5.0, width: (c.size - c.name - LIST_TILE - 24.0).max(80.0), height: 28.0 }
+            }
+            Mode::Grid => Rectangle { x: r.x - 6.0, y: r.y + 10.0 + self.tile + 6.0, width: r.width + 12.0, height: 26.0 },
         }
     }
 }
 
-fn name_col_width(w: f32) -> f32 {
-    (w - 16.0 - DATE_W - SIZE_W - KIND_W).max(160.0)
+/// List columns (window x of each column's left edge): Name 50 %, Size 14 %, Modified 22 %, Kind 14 %.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Columns {
+    pub name: f32,
+    pub size: f32,
+    pub modified: f32,
+    pub kind: f32,
+    pub end: f32,
 }
-const DATE_W: f32 = 176.0;
-const SIZE_W: f32 = 86.0;
-const KIND_W: f32 = 150.0;
+
+pub fn columns(b: Rectangle) -> Columns {
+    let w = b.width;
+    let name = b.x;
+    let size = name + (w * 0.50).round();
+    let modified = size + (w * 0.14).round();
+    let kind = modified + (w * 0.22).round();
+    Columns { name, size, modified, kind, end: b.x + w }
+}
 
 #[derive(Clone, Debug)]
 pub enum ViewEvent {
@@ -163,17 +223,16 @@ pub enum ViewEvent {
 
 pub struct Thumb {
     pub handle: iced::advanced::image::Handle,
-    pub w: u32,
-    pub h: u32,
     pub born: Instant,
 }
 
 pub struct FileView<'a, Message> {
     listing: &'a Listing,
-    icons: &'a Icons,
+    tokens: &'a Tokens,
     thumbs: &'a HashMap<u32, Thumb>,
     specials: &'a HashMap<u32, Special>,
     mode: Mode,
+    tile: f32,
     focused: bool,
     reveal: (u64, Option<usize>),
     renaming: Option<u32>,
@@ -185,8 +244,8 @@ pub struct FileView<'a, Message> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn file_view<'a, Message>(listing: &'a Listing, icons: &'a Icons, thumbs: &'a HashMap<u32, Thumb>, specials: &'a HashMap<u32, Special>, mode: Mode, geom: Rc<Cell<Geom>>, on_event: impl Fn(ViewEvent) -> Message + 'a) -> FileView<'a, Message> {
-    FileView { listing, icons, thumbs, specials, mode, focused: true, reveal: (0, None), renaming: None, drag_over: None, dragging: false, cut: None, geom, on_event: Box::new(on_event) }
+pub fn file_view<'a, Message>(listing: &'a Listing, tokens: &'a Tokens, thumbs: &'a HashMap<u32, Thumb>, specials: &'a HashMap<u32, Special>, mode: Mode, tile: f32, geom: Rc<Cell<Geom>>, on_event: impl Fn(ViewEvent) -> Message + 'a) -> FileView<'a, Message> {
+    FileView { listing, tokens, thumbs, specials, mode, tile, focused: true, reveal: (0, None), renaming: None, drag_over: None, dragging: false, cut: None, geom, on_event: Box::new(on_event) }
 }
 
 impl<'a, Message> FileView<'a, Message> {
@@ -241,12 +300,19 @@ struct State {
     fade_from: Option<(Mode, Instant)>,
     cols: usize,
     cell_w: f32,
+    cell_h: f32,
+    tile: f32,
     content_h: f32,
+    /// the items' entrance: when this folder was first drawn, and the first position shown then
+    born: Option<Instant>,
+    born_first: usize,
     hover: Option<u32>,
     springs: Vec<(u32, Spring, Spring)>,
     last_tick: Option<Instant>,
     mods: Modifiers,
     press: Option<Press>,
+    /// when the current press began (tiles press to 97 %)
+    pressed_t: Option<Instant>,
     band: Option<(Point, Point)>,
     last_click: Option<(usize, Instant)>,
     revealed: u64,
@@ -265,11 +331,17 @@ impl State {
     fn top(&self, b: Rectangle) -> f32 {
         match self.mode {
             Mode::List => b.y + HEADER_H,
-            Mode::Icons => b.y + GRID_PAD,
+            Mode::Grid => b.y + GRID_PAD,
         }
     }
     fn geom(&self, b: Rectangle, count: usize) -> Geom {
-        Geom { bounds: b, offset: self.phys.offset(), mode: self.mode, cols: self.cols, cell_w: self.cell_w, count, gen: self.gen }
+        Geom { bounds: b, offset: self.phys.offset(), mode: self.mode, cols: self.cols, cell_w: self.cell_w, cell_h: self.cell_h, tile: self.tile, count }
+    }
+    /// Entrance progress of the item at `pos` (0 hidden .. 1 in place).
+    fn enter(&self, pos: usize, now: Instant) -> f32 {
+        let Some(born) = self.born else { return 0.0 };
+        let delay = motion::stagger(pos.saturating_sub(self.born_first), ENTER_STEP, ENTER_CAP);
+        motion::progress(born + delay, ENTER, now)
     }
     fn spring_mut(&mut self, idx: u32) -> &mut (u32, Spring, Spring) {
         if let Some(i) = self.springs.iter().position(|s| s.0 == idx) {
@@ -293,18 +365,21 @@ type P = <R as text::Renderer>::Paragraph;
 impl<'a, Message> FileView<'a, Message> {
     fn metrics(&self, st: &mut State, size: Size) {
         let count = self.listing.order.len();
+        st.tile = self.tile;
         match st.mode {
             Mode::List => {
                 st.cols = 1;
                 st.cell_w = size.width;
+                st.cell_h = ROW_H;
                 st.content_h = HEADER_H + count as f32 * ROW_H + 8.0;
             }
-            Mode::Icons => {
-                let avail = (size.width - 2.0 * GRID_PAD).max(CELL_W);
-                st.cols = ((avail / CELL_W).floor() as usize).max(1);
-                st.cell_w = avail / st.cols as f32;
+            Mode::Grid => {
+                let (cols, cw) = grid_columns(size.width, self.tile);
+                st.cols = cols;
+                st.cell_w = cw;
+                st.cell_h = cell_for(self.tile).1;
                 let rows = count.div_ceil(st.cols);
-                st.content_h = GRID_PAD + rows as f32 * CELL_H + GRID_PAD;
+                st.content_h = GRID_PAD + rows as f32 * (st.cell_h + GAP) - if rows > 0 { GAP } else { 0.0 } + GRID_PAD;
             }
         }
         st.phys.set_bounds(st.content_h, size.height);
@@ -321,9 +396,9 @@ impl<'a, Message> FileView<'a, Message> {
         let n = self.listing.order.len();
         let (first, last) = match st.mode {
             Mode::List => (((r.y - g.top()) / ROW_H).floor().max(0.0) as usize, ((r.y + r.height - g.top()) / ROW_H).ceil().max(0.0) as usize),
-            Mode::Icons => {
-                let r0 = ((r.y - g.top()) / CELL_H).floor().max(0.0) as usize;
-                let r1 = ((r.y + r.height - g.top()) / CELL_H).ceil().max(0.0) as usize;
+            Mode::Grid => {
+                let r0 = ((r.y - g.top()) / g.pitch()).floor().max(0.0) as usize;
+                let r1 = ((r.y + r.height - g.top()) / g.pitch()).ceil().max(0.0) as usize;
                 (r0 * st.cols, (r1 + 1) * st.cols)
             }
         };
@@ -347,13 +422,18 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
             mode: self.mode,
             fade_from: None,
             cols: 1,
-            cell_w: CELL_W,
+            cell_w: cell_for(TILE).0,
+            cell_h: cell_for(TILE).1,
+            tile: self.tile,
             content_h: 0.0,
+            born: None,
+            born_first: 0,
             hover: None,
             springs: Vec::new(),
             last_tick: None,
             mods: Modifiers::default(),
             press: None,
+            pressed_t: None,
             touch: None,
             band: None,
             last_click: None,
@@ -382,6 +462,7 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
             st.press = None;
             st.band = None;
             st.visible = (usize::MAX, 0, 0);
+            st.born = None;
         }
         if st.mode != self.mode {
             st.fade_from = Some((st.mode, Instant::now()));
@@ -459,14 +540,13 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
                 let Some(p) = over else { return };
                 if p.y < b.y + HEADER_H && st.mode == Mode::List {
                     // column header: sort
-                    let x = p.x - b.x;
-                    let nw = name_col_width(b.width) + 8.0;
-                    let key = if x < nw {
+                    let c = columns(b);
+                    let key = if p.x < c.size {
                         SortKey::Name
-                    } else if x < nw + DATE_W {
-                        SortKey::Modified
-                    } else if x < nw + DATE_W + SIZE_W {
+                    } else if p.x < c.modified {
                         SortKey::Size
+                    } else if p.x < c.kind {
+                        SortKey::Modified
                     } else {
                         SortKey::Kind
                     };
@@ -493,11 +573,15 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
                     shell.publish((self.on_event)(ViewEvent::Select { pos: hit, mods: st.mods }));
                 }
                 st.press = Some(Press { origin: p, pos: hit, deferred, band: hit.is_none(), dragged: false });
+                st.pressed_t = Some(now);
                 st.band = None;
                 shell.capture_event();
                 shell.request_redraw();
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if st.pressed_t.take().is_some() {
+                    shell.request_redraw();
+                }
                 if let Some(p) = st.press.take() {
                     if p.deferred && !p.dragged {
                         shell.publish((self.on_event)(ViewEvent::Select { pos: p.pos, mods: Modifiers::default() }));
@@ -552,6 +636,19 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
                 st.last_tick = Some(now);
                 let t = st.secs(now);
                 let mut animating = st.phys.tick(t);
+                // the items' entrance: starts with the first frame that has items
+                if st.born.is_none() && count > 0 {
+                    st.born = Some(now);
+                    st.born_first = visible_range(st, b, count).0;
+                }
+                if let Some(born) = st.born {
+                    if !motion::reduced() && now.saturating_duration_since(born) < ENTER + ENTER_CAP {
+                        animating = true;
+                    }
+                }
+                if st.press.as_ref().is_some_and(|p| p.pos.is_some() && !p.dragged) {
+                    animating |= st.pressed_t.map(|t| now.saturating_duration_since(t) < motion::HOVER).unwrap_or(false);
+                }
                 if st.content_h > b.height {
                     scroll_trace(now.duration_since(st.epoch).as_secs_f64() * 1000.0, st.phys.offset());
                 }
@@ -657,21 +754,17 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
             }
             None => (1.0, None),
         };
+        let t = self.tokens;
         renderer.with_layer(b, |r| {
             if let Some((m, a)) = prev {
                 self.draw_mode(r, st, b, m, a, now);
             }
             self.draw_mode(r, st, b, st.mode, cur, now);
-            // macOS: a hairline under the toolbar appears once the icons scroll under it
-            let under = (st.phys.offset() / 8.0).clamp(0.0, 1.0) * if st.mode == Mode::Icons { cur } else { 0.0 };
-            if under > 0.0 {
-                r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: b.y, width: b.width, height: 1.0 }, ..Default::default() }, with_alpha(HAIRLINE, HAIRLINE.a * 1.6 * under));
-            }
             if let Some((a, c)) = st.band {
                 let off = st.phys.offset();
                 let rect = Rectangle { x: a.x.min(c.x), y: a.y.min(c.y) - off, width: (a.x - c.x).abs(), height: (a.y - c.y).abs() };
                 if let Some(rect) = rect.intersection(&b) {
-                    r.fill_quad(Quad { bounds: rect, border: Border { color: rgba(255, 255, 255, 0.45), width: 1.0, radius: 2.0.into() }, ..Default::default() }, rgba(255, 255, 255, 0.10));
+                    r.fill_quad(Quad { bounds: rect, border: Border { color: with_alpha(t.accent, 0.7), width: 1.0, radius: 4.0.into() }, ..Default::default() }, with_alpha(t.accent, 0.14));
                 }
             }
         });
@@ -691,9 +784,10 @@ fn visible_range(st: &State, b: Rectangle, count: usize) -> (usize, usize) {
             let last = (((off + h) / ROW_H).ceil() as usize + 1).min(count);
             (first.min(count), last)
         }
-        Mode::Icons => {
-            let r0 = ((off - GRID_PAD) / CELL_H).floor().max(0.0) as usize;
-            let r1 = ((off + h) / CELL_H).ceil() as usize + 1;
+        Mode::Grid => {
+            let pitch = st.cell_h + GAP;
+            let r0 = ((off - GRID_PAD) / pitch).floor().max(0.0) as usize;
+            let r1 = ((off + h) / pitch).ceil() as usize + 1;
             ((r0 * st.cols).min(count), (r1 * st.cols).min(count))
         }
     }
@@ -704,20 +798,26 @@ fn visible_positions(st: &State, b: Rectangle, count: usize) -> Vec<usize> {
     (a..z).collect()
 }
 
+/// Scale a rectangle around its centre.
+fn scaled(r: Rectangle, k: f32) -> Rectangle {
+    if (k - 1.0).abs() < 1e-4 {
+        return r;
+    }
+    let (w, h) = (r.width * k, r.height * k);
+    Rectangle { x: r.x + (r.width - w) / 2.0, y: r.y + (r.height - h) / 2.0, width: w, height: h }
+}
+
 impl<'a, Message> FileView<'a, Message> {
     fn special(&self, idx: u32) -> Special {
         self.specials.get(&idx).copied().unwrap_or(Special::None)
     }
 
-    fn icon_for(&self, idx: u32, open: bool) -> &iced::widget::svg::Handle {
+    /// (tile colour, glyph, glyph colour) of an entry.
+    fn look(&self, idx: u32) -> (Color, &'static str, Color) {
         let e = self.listing.entry(idx);
-        if e.is_dir() {
-            if open {
-                return &self.icons.folder_open;
-            }
-            return self.icons.folder_for(self.special(idx));
-        }
-        self.icons.kind(e.kind)
+        let (hue, glyph) = tiles::tile(e.kind, &e.name, e.is_dir(), self.special(idx));
+        let (main, ink) = minice_glass::tokens::hue(hue);
+        (titlebar::tile_base(self.tokens, main), glyph, ink)
     }
 
     fn drop_target(&self, st: &State, b: Rectangle) -> Option<u32> {
@@ -739,28 +839,23 @@ impl<'a, Message> FileView<'a, Message> {
         a
     }
 
+    /// A tile: the glass tile with its glyph, or the thumbnail filling it. Edges are collected for one batch.
     #[allow(clippy::too_many_arguments)]
-    fn draw_icon_or_thumb(&self, r: &mut R, idx: u32, rect: Rectangle, size: f32, alpha: f32, now: Instant, open: bool, clip: Rectangle) {
+    fn draw_tile(&self, r: &mut R, idx: u32, rect: Rectangle, radius: f32, glyph_size: f32, alpha: f32, shadow: bool, now: Instant, clip: Rectangle, edges: &mut Vec<(Rectangle, f32, f32)>, glyphs: &mut Vec<(&'static str, Rectangle, f32, Color)>) {
+        let (base, g, ink) = self.look(idx);
+        titlebar::tile_quads(r, rect, radius, base, shadow, alpha);
+        edges.push((rect, radius, alpha));
+        let fade = self.thumbs.get(&idx).map(|t| (now.saturating_duration_since(t.born).as_secs_f32() / THUMB_FADE.as_secs_f32()).clamp(0.0, 1.0)).unwrap_or(0.0);
+        if fade < 1.0 {
+            glyphs.push((g, rect, glyph_size, with_alpha(ink, ink.a * alpha * (1.0 - fade))));
+        }
         if let Some(t) = self.thumbs.get(&idx) {
-            let fade = (now.saturating_duration_since(t.born).as_secs_f32() / THUMB_FADE.as_secs_f32()).clamp(0.0, 1.0);
-            let s = (size / t.w.max(t.h) as f32).min(if size > 32.0 { 1.0 } else { 4.0 });
-            let (w, h) = ((t.w as f32 * s).round().max(1.0), (t.h as f32 * s).round().max(1.0));
-            let ib = Rectangle { x: (rect.x + (size - w) / 2.0).round(), y: (rect.y + size - h - if size > 32.0 { 2.0 } else { 0.0 } - (size - h) / 2.0 * if size > 32.0 { 0.0 } else { 1.0 }).round(), width: w, height: h };
-            if fade < 1.0 {
-                r.draw_svg(iced::advanced::svg::Svg { handle: self.icon_for(idx, open).clone(), color: None, rotation: Radians(0.0), opacity: alpha * (1.0 - fade) }, rect, clip);
-            }
-            if size > 32.0 {
-                // a thin frame and a soft shadow make photos sit on the background
-                r.fill_quad(Quad { bounds: Rectangle { x: ib.x - 1.0, y: ib.y - 1.0, width: ib.width + 2.0, height: ib.height + 2.0 }, border: Border { color: rgba(255, 255, 255, 0.22 * fade * alpha), width: 1.0, radius: 4.0.into() }, shadow: iced::Shadow { color: rgba(0, 0, 0, 0.35 * fade * alpha), offset: Vector::new(0.0, 1.5), blur_radius: 4.0 }, ..Default::default() }, rgba(0, 0, 0, 0.0));
-            }
             r.draw_image(
-                iced::advanced::image::Image { handle: t.handle.clone(), filter_method: iced::advanced::image::FilterMethod::Linear, rotation: Radians(0.0), border_radius: 3.0.into(), opacity: alpha * fade, snap: true },
-                ib,
+                iced::advanced::image::Image { handle: t.handle.clone(), filter_method: iced::advanced::image::FilterMethod::Linear, rotation: Radians(0.0), border_radius: radius.into(), opacity: alpha * fade, snap: true },
+                rect,
                 clip,
             );
-            return;
         }
-        r.draw_svg(iced::advanced::svg::Svg { handle: self.icon_for(idx, open).clone(), color: None, rotation: Radians(0.0), opacity: alpha }, rect, clip);
     }
 
     fn label_lines(&self, st: &State, idx: u32, width: f32) -> Vec<(String, f32)> {
@@ -769,7 +864,7 @@ impl<'a, Message> FileView<'a, Message> {
             return l.clone();
         }
         let name = &self.listing.entry(idx).name;
-        let lines = st.fitter.borrow_mut().two_lines::<P>(name, width, TEXT_SIZE, FONT);
+        let lines = st.fitter.borrow_mut().two_lines::<P>(name, width, TEXT_SIZE, SANS);
         let mut labels = st.labels.borrow_mut();
         if labels.len() > 4000 {
             labels.clear();
@@ -784,192 +879,190 @@ impl<'a, Message> FileView<'a, Message> {
         }
         match mode {
             Mode::List => self.draw_list(r, st, b, alpha, now),
-            Mode::Icons => self.draw_icons(r, st, b, alpha, now),
+            Mode::Grid => self.draw_grid(r, st, b, alpha, now),
         }
     }
 
-    fn draw_icons(&self, r: &mut R, st: &State, b: Rectangle, alpha: f32, now: Instant) {
+    fn draw_grid(&self, r: &mut R, st: &State, b: Rectangle, alpha: f32, now: Instant) {
+        let t = self.tokens;
         let count = self.listing.order.len();
-        let avail = (b.width - 2.0 * GRID_PAD).max(CELL_W);
-        let cols = ((avail / CELL_W).floor() as usize).max(1);
-        let g = Geom { cols, cell_w: avail / cols as f32, mode: Mode::Icons, ..st.geom(b, count) };
+        let (cols, cell_w) = grid_columns(b.width, self.tile);
+        let g = Geom { cols, cell_w, cell_h: cell_for(self.tile).1, tile: self.tile, mode: Mode::Grid, ..st.geom(b, count) };
         let off = st.phys.offset();
-        let r0 = ((off - GRID_PAD) / CELL_H).floor().max(0.0) as usize;
-        let r1 = ((off + b.height) / CELL_H).ceil() as usize + 1;
+        let pitch = g.pitch();
+        let r0 = ((off - GRID_PAD) / pitch).floor().max(0.0) as usize;
+        let r1 = ((off + b.height) / pitch).ceil() as usize + 1;
         let (first, last) = ((r0 * cols).min(count), (r1 * cols).min(count));
         let target = self.drop_target(st, b);
-        let sel_color = if self.focused { ACCENT } else { SEL_INACTIVE };
-        let mut backings = Vec::new();
-        let mut capsules = Vec::new();
+        let k = self.tile / TILE;
+        let radius = (18.0 * k).round();
+        let pressed = st.press.as_ref().filter(|p| !p.dragged && !p.band).and_then(|p| p.pos);
+        let press_k = st.pressed_t.map(|t0| 1.0 - 0.03 * motion::progress(t0, motion::HOVER, now)).unwrap_or(1.0);
+        let mut edges = Vec::new();
+        let mut glyphs = Vec::new();
         let mut labels: Vec<(String, Point, Color, f32)> = Vec::new();
         for pos in first..last {
             let idx = self.listing.order[pos];
-            let cell = g.item_rect(pos);
-            let ia = self.item_alpha(idx) * alpha;
+            let enter = st.enter(pos, now);
+            if enter <= 0.001 {
+                continue;
+            }
+            let a = alpha * enter;
+            let lift = Vector::new(0.0, 8.0 * (1.0 - enter));
+            let grow = 0.97 + 0.03 * enter;
+            let cell = scaled(g.item_rect(pos), grow) + lift;
+            let ia = self.item_alpha(idx) * a;
             let sel = self.selected(idx);
             let (ha, sa) = st.anim(idx, sel);
             let is_target = target == Some(idx);
-            let icon_rect = Rectangle { x: (cell.x + (cell.width - ICON) / 2.0).round(), y: cell.y + 6.0, width: ICON, height: ICON };
-            let back = Rectangle { x: icon_rect.x - 6.0, y: icon_rect.y - 5.0, width: ICON + 12.0, height: ICON + 10.0 };
-            // backing: selection (and a faint hover / drop-target backing)
-            let back_a = (sa * 1.0).max(ha * 0.45).max(if is_target { 1.0 } else { 0.0 });
-            if back_a > 0.01 {
-                backings.push((back, Radii::from(8.0), with_alpha(ICON_BACKING, ICON_BACKING.a * back_a * alpha)));
+            // the cell: white 5 % on hover, 10 % selected; the drop target in the accent
+            let back = if is_target { t.accent_at(0.22) } else { t.white((0.05 * ha).max(0.10 * sa)) };
+            if back.a > 0.002 {
+                r.fill_quad(Quad { bounds: cell, border: Border { radius: 14.0.into(), ..Default::default() }, ..Default::default() }, with_alpha(back, back.a * a));
             }
-            self.draw_icon_or_thumb(r, idx, icon_rect, ICON, ia, now, is_target, b);
+            let press = if pressed == Some(pos) { press_k } else { 1.0 };
+            let tile = scaled(scaled(g.tile_rect(pos), grow) + lift, press);
+            if sa > 0.01 {
+                let ring = Rectangle { x: tile.x - 2.0, y: tile.y - 2.0, width: tile.width + 4.0, height: tile.height + 4.0 };
+                r.fill_quad(Quad { bounds: ring, border: Border { radius: (radius + 2.0).into(), width: 2.0, color: with_alpha(t.accent, sa * a) }, ..Default::default() }, Color::TRANSPARENT);
+            }
+            self.draw_tile(r, idx, tile, radius * press, (30.0 * k).round(), ia, true, now, b, &mut edges, &mut glyphs);
+            if self.listing.entry(idx).flags & F_LINK != 0 {
+                link_badge(r, t, Point::new(tile.x - 3.0, tile.y + tile.height - 13.0), ia);
+            }
             if self.renaming == Some(idx) {
                 continue;
             }
-            let lw = cell.width + 4.0;
+            let lw = cell.width - 12.0;
             let lines = self.label_lines(st, idx, lw - 12.0);
-            let mut y = icon_rect.y + ICON + 6.0;
-            for (line, w) in lines.iter() {
-                let cx = cell.x + cell.width / 2.0;
-                if sa > 0.01 {
-                    let cap = Rectangle { x: (cx - w / 2.0 - 5.0).round(), y, width: (w + 10.0).round(), height: LABEL_LINE + 1.0 };
-                    capsules.push((cap, Radii::from((LABEL_LINE + 1.0) / 2.0), with_alpha(sel_color, sel_color.a * sa * alpha)));
-                }
-                let tc = if sa > 0.5 && self.focused { Color::WHITE } else { TEXT };
-                labels.push((line.clone(), Point::new(cx, y + (LABEL_LINE + 1.0) / 2.0), with_alpha(tc, tc.a * ia), lw));
-                y += LABEL_LINE + 1.0;
+            let y0 = tile.y + tile.height + 8.0 * grow;
+            let cx = cell.x + cell.width / 2.0;
+            if sa > 0.01 {
+                let w = lines.iter().map(|(_, w)| *w).fold(0.0f32, f32::max);
+                let plate = Rectangle { x: (cx - w / 2.0 - 6.0).round(), y: y0, width: (w + 12.0).round(), height: lines.len() as f32 * LABEL_LINE + 2.0 };
+                r.fill_quad(Quad { bounds: plate, border: Border { radius: 6.0.into(), ..Default::default() }, ..Default::default() }, with_alpha(t.accent_soft, t.accent_soft.a * sa * a));
             }
-            if self.listing.entry(idx).flags & F_LINK != 0 {
-                link_badge(r, Point::new(icon_rect.x + 4.0, icon_rect.y + ICON - 18.0), ia);
+            let mut y = y0 + 1.0;
+            for (line, _) in lines.iter() {
+                labels.push((line.clone(), Point::new(cx, y + LABEL_LINE / 2.0), with_alpha(t.ink, t.ink.a * ia), lw));
+                y += LABEL_LINE;
             }
         }
-        // squircles go into their own layer below the icons of this layer? geometry draws above quads and
-        // below images and text of the same layer, which is exactly backing < icon < label.
-        squircle::fill_many(r, &backings);
-        squircle::fill_many(r, &capsules);
+        minice_glass::shape::draw_glass_edges(r, &edges, t.white(0.3), t.white(0.14));
+        for (d, rect, size, c) in glyphs {
+            glyph::draw(r, d, 1.5, rect, size, c);
+        }
         for (s, p, c, w) in labels {
-            r.fill_text(text_spec(s, w, alignment::Horizontal::Center), p, c, b);
+            r.fill_text(text_spec(s, w, alignment::Horizontal::Center, TEXT_SIZE, SANS), p, c, b);
         }
     }
 
     fn draw_list(&self, r: &mut R, st: &State, b: Rectangle, alpha: f32, now: Instant) {
+        let t = self.tokens;
         let count = self.listing.order.len();
         let off = st.phys.offset();
         let top = b.y + HEADER_H;
         let rows = Rectangle { x: b.x, y: top, width: b.width, height: (b.height - HEADER_H).max(0.0) };
         let first = (off / ROW_H).floor().max(0.0) as usize;
         let last = (((off + rows.height) / ROW_H).ceil() as usize + 1).min(count);
-        let nw = name_col_width(b.width);
-        let x_name = b.x + 8.0;
-        let x_date = x_name + nw;
-        let x_size = x_date + DATE_W;
-        let x_kind = x_size + SIZE_W;
+        let c = columns(b);
         let target = self.drop_target(st, b);
-        let sel_color = if self.focused { ACCENT } else { SEL_INACTIVE };
+        let muted = with_alpha(t.muted, t.muted.a * alpha);
         r.with_layer(rows, |r| {
-            // zebra stripes fill the whole view, also below the last row
-            let total_rows = ((off + rows.height) / ROW_H).ceil() as usize + 1;
-            for i in first..total_rows {
-                if i % 2 == 1 {
-                    let y = top + i as f32 * ROW_H - off;
-                    r.fill_quad(Quad { bounds: Rectangle { x: b.x + 8.0, y, width: b.width - 16.0, height: ROW_H }, border: Border { radius: 6.0.into(), ..Default::default() }, ..Default::default() }, with_alpha(ZEBRA, ZEBRA.a * alpha));
-                }
-            }
-            let mut pills = Vec::new();
+            let mut edges = Vec::new();
+            let mut glyphs = Vec::new();
+            let mut texts: Vec<(text::Text<String, Font>, Point, Color)> = Vec::new();
             for pos in first..last {
                 let idx = self.listing.order[pos];
-                let sel = self.selected(idx);
-                let (ha, sa) = st.anim(idx, sel);
-                let y = top + pos as f32 * ROW_H - off;
-                let row = Rectangle { x: b.x + 8.0, y, width: b.width - 16.0, height: ROW_H };
-                if sa > 0.01 {
-                    // runs of selected rows join: only the run's ends are rounded
-                    let prev_sel = pos > 0 && self.selected(self.listing.order[pos - 1]);
-                    let next_sel = pos + 1 < count && self.selected(self.listing.order[pos + 1]);
-                    let (rt, rb) = (if prev_sel && sel { 0.0 } else { 6.0 }, if next_sel && sel { 0.0 } else { 6.0 });
-                    pills.push((row, Radii([rt, rt, rb, rb]), with_alpha(sel_color, sel_color.a * sa * alpha)));
-                } else if ha > 0.01 || target == Some(idx) {
-                    let a = if target == Some(idx) { 0.16 } else { 0.06 * ha };
-                    r.fill_quad(Quad { bounds: row, border: Border { radius: 6.0.into(), ..Default::default() }, ..Default::default() }, rgba(255, 255, 255, a * alpha));
+                let enter = st.enter(pos, now);
+                if enter <= 0.001 {
+                    continue;
                 }
-                if target == Some(idx) {
-                    r.fill_quad(Quad { bounds: row, border: Border { radius: 6.0.into(), width: 2.0, color: with_alpha(ACCENT, alpha) }, ..Default::default() }, Color::TRANSPARENT);
-                }
-            }
-            squircle::fill_many(r, &pills);
-            for pos in first..last {
-                let idx = self.listing.order[pos];
+                let a = alpha * enter;
                 let e = self.listing.entry(idx);
                 let sel = self.selected(idx);
-                let (_, sa) = st.anim(idx, sel);
-                let ia = self.item_alpha(idx) * alpha;
-                let y = top + pos as f32 * ROW_H - off;
-                let cy = y + ROW_H / 2.0;
-                let on_accent = sa > 0.5 && self.focused;
-                let tc = with_alpha(if on_accent { Color::WHITE } else { TEXT }, ia * 0.95);
-                let sc = with_alpha(if on_accent { rgba(255, 255, 255, 0.85) } else { TEXT_SECONDARY }, ia);
-                let ir = Rectangle { x: x_name + 8.0, y: cy - SMALL_ICON / 2.0, width: SMALL_ICON, height: SMALL_ICON };
-                self.draw_icon_or_thumb(r, idx, ir, SMALL_ICON, ia, now, target == Some(idx), rows);
-                if self.renaming != Some(idx) {
-                    let tx = ir.x + SMALL_ICON + 8.0;
-                    let avail = x_date - tx - 12.0;
-                    let name = st.fitter.borrow_mut().middle::<P>(&e.name, avail, TEXT_SIZE, FONT);
-                    r.fill_text(text_spec(name, avail + 8.0, alignment::Horizontal::Left), Point::new(tx, cy), tc, rows);
+                let (ha, sa) = st.anim(idx, sel);
+                let y = top + pos as f32 * ROW_H - off + 8.0 * (1.0 - enter);
+                let row = Rectangle { x: b.x, y, width: b.width, height: ROW_H - 1.0 };
+                let back = if target == Some(idx) { t.accent_at(0.22) } else { t.white((0.04 * ha).max(0.10 * sa)) };
+                if back.a > 0.002 {
+                    r.fill_quad(Quad { bounds: row, ..Default::default() }, with_alpha(back, back.a * a));
                 }
-                r.fill_text(text_spec(date_text(e.mtime), DATE_W - 12.0, alignment::Horizontal::Left), Point::new(x_date, cy), sc, rows);
-                let size = if e.is_dir() { "--".to_string() } else { crate::places::human_size(e.size) };
-                r.fill_text(text_spec(size, SIZE_W - 14.0, alignment::Horizontal::Right), Point::new(x_size + SIZE_W - 18.0, cy), sc, rows);
+                r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: y + ROW_H - 1.0, width: b.width, height: 1.0 }, ..Default::default() }, t.white(0.05 * a));
+                let ia = self.item_alpha(idx) * a;
+                let cy = y + (ROW_H - 1.0) / 2.0;
+                let tile = Rectangle { x: c.name + 18.0, y: (cy - LIST_TILE / 2.0).round(), width: LIST_TILE, height: LIST_TILE };
+                self.draw_tile(r, idx, tile, 7.0, 14.0, ia, false, now, rows, &mut edges, &mut glyphs);
+                if self.renaming != Some(idx) {
+                    let tx = tile.x + LIST_TILE + 10.0;
+                    let avail = c.size - 12.0 - tx;
+                    let name = st.fitter.borrow_mut().middle::<P>(&e.name, avail, 14.0, SANS);
+                    texts.push((text_spec(name, avail + 8.0, alignment::Horizontal::Left, 14.0, SANS), Point::new(tx, cy), with_alpha(t.ink, t.ink.a * ia)));
+                }
+                let sc = with_alpha(t.muted, t.muted.a * ia);
+                let size = if e.is_dir() { "\u{2014}".to_string() } else { crate::places::human_size(e.size) };
+                texts.push((text_spec(size, c.modified - c.size - 24.0, alignment::Horizontal::Right, 13.0, SANS), Point::new(c.modified - 12.0, cy), sc));
+                let date = date_text(e.mtime);
+                texts.push((text_spec(date, c.kind - c.modified - 24.0, alignment::Horizontal::Left, 13.0, SANS), Point::new(c.modified + 12.0, cy), sc));
                 let kind = e.kind.label_for(&e.name, e.is_dir());
-                let kind = st.fitter.borrow_mut().end::<P>(&kind, KIND_W - 14.0, TEXT_SIZE, FONT);
-                r.fill_text(text_spec(kind, KIND_W - 10.0, alignment::Horizontal::Left), Point::new(x_kind, cy), sc, rows);
+                let kw = c.end - c.kind - 30.0;
+                let kind = st.fitter.borrow_mut().end::<P>(&kind, kw, 13.0, SANS);
+                texts.push((text_spec(kind, kw + 4.0, alignment::Horizontal::Left, 13.0, SANS), Point::new(c.kind + 12.0, cy), sc));
+            }
+            minice_glass::shape::draw_glass_edges(r, &edges, t.white(0.3), t.white(0.14));
+            for (d, rect, size, col) in glyphs {
+                glyph::draw(r, d, 1.6, rect, size, col);
+            }
+            for (tx, p, col) in texts {
+                r.fill_text(tx, p, col, rows);
             }
         });
-        // header (drawn last: rows scroll under it)
+        // the sticky header (drawn last: rows scroll under it), with the pane's rounded top corners
         let hb = Rectangle { x: b.x, y: b.y, width: b.width, height: HEADER_H };
         r.with_layer(hb, |r| {
-            r.fill_quad(Quad { bounds: hb, ..Default::default() }, with_alpha(crate::ui::CONTENT_BG, alpha));
-            r.fill_quad(Quad { bounds: Rectangle { x: b.x + 8.0, y: b.y + HEADER_H - 1.0, width: b.width - 16.0, height: 1.0 }, ..Default::default() }, with_alpha(HAIRLINE, HAIRLINE.a * alpha));
+            let shade = if t.dark { Color { a: 0.28 * alpha, ..Color::BLACK } } else { t.white(0.05 * alpha) };
+            let radius = iced::border::Radius { top_left: 16.0, top_right: 16.0, bottom_right: 0.0, bottom_left: 0.0 };
+            r.fill_quad(Quad { bounds: hb, border: Border { radius, ..Default::default() }, ..Default::default() }, with_alpha(t.bg, 0.55 * alpha));
+            r.fill_quad(Quad { bounds: hb, border: Border { radius, ..Default::default() }, ..Default::default() }, shade);
+            r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: b.y + HEADER_H - 1.0, width: b.width, height: 1.0 }, ..Default::default() }, t.white(0.08 * alpha));
             let s = self.listing.sort;
             let cy = b.y + HEADER_H / 2.0;
             for (key, title, x, w, right) in [
-                (SortKey::Name, "Name", x_name + 8.0, nw, false),
-                (SortKey::Modified, "Date Modified", x_date, DATE_W, false),
-                (SortKey::Size, "Size", x_size, SIZE_W - 18.0, true),
-                (SortKey::Kind, "Kind", x_kind, KIND_W, false),
+                (SortKey::Name, "Name", c.name + 18.0, c.size - c.name - 30.0, false),
+                (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
+                (SortKey::Modified, "Modified", c.modified + 12.0, c.kind - c.modified - 24.0, false),
+                (SortKey::Kind, "Kind", c.kind + 12.0, c.end - c.kind - 30.0, false),
             ] {
                 let active = s.key == key;
-                let c = if active { TEXT } else { TEXT_SECONDARY };
-                let font = if active { minice_ui::theme::FONT_SEMIBOLD } else { FONT_MEDIUM };
-                let mut t = text_spec(title.to_string(), w, if right { alignment::Horizontal::Right } else { alignment::Horizontal::Left });
-                t.font = font;
-                t.size = Pixels(12.0);
+                let col = if active { with_alpha(t.ink, t.ink.a * alpha) } else { muted };
                 let tx = if right { x + w } else { x };
-                r.fill_text(t, Point::new(tx, cy), with_alpha(c, c.a * alpha), hb);
+                let mut spec = text_spec(title.to_string(), w, if right { alignment::Horizontal::Right } else { alignment::Horizontal::Left }, 12.0, MEDIUM);
+                spec.font = MEDIUM;
+                r.fill_text(spec, Point::new(tx, cy), col, hb);
                 if active {
-                    let tw = st.fitter.borrow_mut().width::<P>(title, 12.0, font);
-                    let ax = if right { x + w - tw - 14.0 } else { x + tw + 5.0 };
-                    let h = if s.ascending { &self.icons.sym.chevron_up } else { &self.icons.sym.chevron_down };
-                    r.draw_svg(iced::advanced::svg::Svg { handle: h.clone(), color: Some(with_alpha(TEXT_SECONDARY, alpha)), rotation: Radians(0.0), opacity: 1.0 }, Rectangle { x: ax, y: cy - 5.0, width: 10.0, height: 10.0 }, hb);
-                }
-                if key != SortKey::Name {
-                    r.fill_quad(Quad { bounds: Rectangle { x: x - 8.0, y: b.y + 7.0, width: 1.0, height: HEADER_H - 14.0 }, ..Default::default() }, with_alpha(HAIRLINE, HAIRLINE.a * alpha));
+                    let tw = st.fitter.borrow_mut().width::<P>(title, 12.0, MEDIUM);
+                    let ax = if right { x + w - tw - 18.0 } else { x + tw + 6.0 };
+                    let d = if s.ascending { glyph::SORT_DOWN } else { glyph::SORT_UP };
+                    glyph::draw(r, d, 1.8, Rectangle { x: ax, y: cy - 6.0, width: 12.0, height: 12.0 }, 12.0, col);
                 }
             }
         });
-        let _ = Kind::Folder;
     }
 }
 
-fn link_badge(r: &mut R, at: Point, a: f32) {
-    let b = Rectangle { x: at.x, y: at.y, width: 14.0, height: 14.0 };
-    r.fill_quad(Quad { bounds: b, border: Border { radius: 4.0.into(), width: 0.5, color: rgba(0, 0, 0, 0.3 * a) }, ..Default::default() }, rgba(255, 255, 255, 0.92 * a));
-    let mut t = text_spec("\u{2197}".to_string(), 14.0, alignment::Horizontal::Center);
-    t.size = Pixels(11.0);
-    t.font = minice_ui::theme::FONT_SEMIBOLD;
-    r.fill_text(t, Point::new(b.x + 7.0, b.y + 7.0), rgba(20, 20, 24, a), b);
+fn link_badge(r: &mut R, t: &Tokens, at: Point, a: f32) {
+    let b = Rectangle { x: at.x, y: at.y, width: 16.0, height: 16.0 };
+    r.fill_quad(Quad { bounds: b, border: Border { radius: 8.0.into(), width: 1.0, color: t.white(0.2 * a) }, ..Default::default() }, with_alpha(t.menu, a));
+    glyph::draw(r, glyph::LINK, 2.0, b, 11.0, with_alpha(t.ink, t.ink.a * a));
 }
 
-fn text_spec(content: String, width: f32, align: alignment::Horizontal) -> text::Text<String, Font> {
+fn text_spec(content: String, width: f32, align: alignment::Horizontal, size: f32, font: Font) -> text::Text<String, Font> {
     text::Text {
         content,
         bounds: Size::new(width.max(1.0), ROW_H),
-        size: Pixels(TEXT_SIZE),
+        size: Pixels(size),
         line_height: text::LineHeight::Absolute(Pixels(LABEL_LINE)),
-        font: FONT,
+        font,
         align_x: align.into(),
         align_y: alignment::Vertical::Center,
         shaping: text::Shaping::Advanced,
@@ -977,25 +1070,33 @@ fn text_spec(content: String, width: f32, align: alignment::Horizontal) -> text:
     }
 }
 
-/// "Today at 14:05", "Yesterday at 09:12", "12 Mar 2024 at 18:40".
-pub fn date_text(secs: i64) -> String {
+fn local_tm(secs: i64) -> libc::tm {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let t = secs as libc::time_t;
     // SAFETY: localtime_r writes into tm.
     unsafe { libc::localtime_r(&t, &mut tm) };
+    tm
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The mockup's dates: "Today, 12:40", "Yesterday, 09:12", "Dec 3" this year, "Mar 12, 2024" before.
+pub fn date_text(secs: i64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let mut tn: libc::tm = unsafe { std::mem::zeroed() };
-    let n = now as libc::time_t;
-    // SAFETY: as above.
-    unsafe { libc::localtime_r(&n, &mut tn) };
+    date_text_at(secs, now)
+}
+
+pub fn date_text_at(secs: i64, now: i64) -> String {
+    let (tm, tn) = (local_tm(secs), local_tm(now));
     let days = |tm: &libc::tm| tm.tm_year as i64 * 400 + tm.tm_yday as i64;
     let dd = days(&tn) - days(&tm);
-    const M: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let hm = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
+    let mon = MONTHS[tm.tm_mon.rem_euclid(12) as usize];
     match dd {
-        0 => format!("Today at {hm}"),
-        1 => format!("Yesterday at {hm}"),
-        _ => format!("{} {} {} at {hm}", tm.tm_mday, M[tm.tm_mon.rem_euclid(12) as usize], tm.tm_year + 1900),
+        0 => format!("Today, {hm}"),
+        1 => format!("Yesterday, {hm}"),
+        _ if tm.tm_year == tn.tm_year => format!("{mon} {}", tm.tm_mday),
+        _ => format!("{mon} {}, {}", tm.tm_mday, tm.tm_year + 1900),
     }
 }
 
@@ -1011,7 +1112,7 @@ mod tests {
 
     #[test]
     fn geom_hit_and_rects_roundtrip() {
-        let g = Geom { bounds: Rectangle { x: 200.0, y: 52.0, width: 700.0, height: 500.0 }, offset: 30.0, mode: Mode::List, cols: 1, cell_w: 700.0, count: 100, gen: 1 };
+        let g = Geom { bounds: Rectangle { x: 200.0, y: 52.0, width: 700.0, height: 500.0 }, offset: 30.0, mode: Mode::List, cols: 1, cell_w: 700.0, cell_h: ROW_H, tile: TILE, count: 100 };
         for pos in [0usize, 1, 5, 17] {
             let r = g.item_rect(pos);
             let c = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
@@ -1019,18 +1120,41 @@ mod tests {
                 assert_eq!(g.hit(c), Some(pos));
             }
         }
-        let gi = Geom { mode: Mode::Icons, cols: 6, cell_w: (700.0 - 2.0 * GRID_PAD) / 6.0, offset: 0.0, ..g };
-        for pos in [0usize, 5, 6, 13] {
+        let (cols, cw) = grid_columns(700.0, TILE);
+        let gi = Geom { mode: Mode::Grid, cols, cell_w: cw, cell_h: cell_for(TILE).1, offset: 0.0, ..g };
+        for pos in [0usize, 4, 5, 13] {
             let r = gi.item_rect(pos);
             assert_eq!(gi.hit(Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0)), Some(pos));
         }
-        assert_eq!(gi.hit(Point::new(205.0, 60.0)), None, "the grid margin is background");
+        assert_eq!(gi.hit(Point::new(205.0, 60.0)), None, "the grid padding is background");
+        // the gap between two cells is background too
+        let r0 = gi.item_rect(0);
+        assert_eq!(gi.hit(Point::new(r0.x + r0.width + GAP / 2.0, r0.y + 20.0)), None);
+    }
+
+    #[test]
+    fn grid_follows_the_mockup() {
+        // the mockup's pane: 1180 - 218 - 8 - 270 = 684 wide -> five 112+ columns, cells 126 high
+        let (cols, cw) = grid_columns(684.0, TILE);
+        assert_eq!(cols, 5);
+        assert!(cw >= 112.0 && (cw * 5.0 + GAP * 4.0 + 2.0 * GRID_PAD - 684.0).abs() < 0.01);
+        assert_eq!(cell_for(TILE), (112.0, 126.0));
+        assert_eq!(tile_for_zoom(0.5), TILE);
+        assert_eq!((tile_for_zoom(0.0), tile_for_zoom(1.0)), (48.0, 96.0));
+        let c = columns(Rectangle { x: 0.0, y: 0.0, width: 1000.0, height: 10.0 });
+        assert_eq!((c.size, c.modified, c.kind), (500.0, 640.0, 860.0));
     }
 
     #[test]
     fn dates() {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-        assert!(date_text(now).starts_with("Today at "));
-        assert!(date_text(0).contains("1970") || date_text(0).contains("1969"));
+        assert!(date_text_at(now, now).starts_with("Today, "));
+        assert!(date_text_at(now - 86_400, now).starts_with("Yesterday, "));
+        let old = date_text_at(0, now);
+        assert!(old.contains("1970") || old.contains("1969"), "{old}");
+        // a date earlier this year has no year (pick one 40 days back unless that crosses New Year)
+        let d = date_text_at(now - 40 * 86_400, now);
+        let same_year = local_tm(now - 40 * 86_400).tm_year == local_tm(now).tm_year;
+        assert_eq!(d.contains(','), !same_year, "{d}");
     }
 }
