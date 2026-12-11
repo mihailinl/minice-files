@@ -1,7 +1,8 @@
 # Minice Files: handoff (2026-12-11)
 
-Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = fa0fb80; API in its README).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 81, glass 48, all green; clippy clean.
+Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
+requests in its REQUESTS.md, all served on 2026-12-11).
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 81, glass 50, vendored iced_tiny_skia 9 (`cargo test -p iced_tiny_skia` in glass), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
