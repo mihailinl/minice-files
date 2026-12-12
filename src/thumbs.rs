@@ -3,6 +3,11 @@
 //!
 //! A small pool of low-priority threads works a queue that the UI REPLACES with the currently visible
 //! items each time the view scrolls: whatever scrolled away is dropped before it is decoded.
+//!
+//! Where a preview comes from ([`Source`]): the shared cache first (whatever KDE or GNOME already made is free:
+//! `normal`, `large`, `x-large`, `xx-large`), then pictures we decode ourselves (PNG, JPEG, GIF, WebP), then the
+//! system's thumbnailers ([`crate::thumbnailers`]: videos, audio covers, AVIF/HEIF, SVG, PDFs, office files). A
+//! `.desktop` launcher shows its app's icon from the icon theme instead ([`Preview::Icon`]).
 use md5::{Digest, Md5};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
 use std::collections::VecDeque;
@@ -20,13 +25,14 @@ const MAX_PIXELS: u64 = 64_000_000;
 const URI_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 /// `file://` URI of a path, from its raw bytes (a non-UTF-8 name stays exact: drag-out, clipboard, thumbnails).
-/// The middle square of an RGBA image (tiles are square; a thumbnail fills its tile like CSS `cover`).
-pub fn crop_square(w: u32, h: u32, px: Vec<u8>) -> (u32, u32, Vec<u8>) {
+/// The middle square of an RGBA image (tiles are square; a thumbnail fills its tile like CSS `cover`); with `top` the
+/// square at the top (a document page shows its heading, not its middle).
+pub fn crop_square(w: u32, h: u32, px: Vec<u8>, top: bool) -> (u32, u32, Vec<u8>) {
     if w == h || w == 0 || h == 0 || px.len() != (w * h * 4) as usize {
         return (w, h, px);
     }
     let s = w.min(h);
-    let (x0, y0) = ((w - s) / 2, (h - s) / 2);
+    let (x0, y0) = ((w - s) / 2, if top { 0 } else { (h - s) / 2 });
     let mut out = Vec::with_capacity((s * s * 4) as usize);
     for y in y0..y0 + s {
         let start = ((y * w + x0) * 4) as usize;
@@ -64,16 +70,14 @@ impl Cache {
     pub fn path_normal(&self, uri: &str) -> PathBuf {
         self.root.join("normal").join(Self::name(uri))
     }
-    fn path_large(&self, uri: &str) -> PathBuf {
-        self.root.join("large").join(Self::name(uri))
-    }
     fn path_fail(&self, uri: &str) -> PathBuf {
         self.root.join("fail/minice-files-1").join(Self::name(uri))
     }
 
     /// A valid cached thumbnail for (uri, mtime): RGBA pixels.
     pub fn lookup(&self, uri: &str, mtime: i64) -> Option<Rgba> {
-        for p in [self.path_normal(uri), self.path_large(uri)] {
+        let name = Self::name(uri);
+        for p in ["normal", "large", "x-large", "xx-large"].map(|d| self.root.join(d).join(&name)) {
             if let Some(t) = read_valid(&p, uri, mtime) {
                 return Some(t);
             }
@@ -85,13 +89,35 @@ impl Cache {
         read_meta(&self.path_fail(uri)).map(|(u, m)| u == uri && m == mtime).unwrap_or(false)
     }
 
-    /// Decode `path` and store a 128 px thumbnail; on a decode failure write a fail marker.
-    pub fn generate(&self, path: &Path, uri: &str, mtime: i64, size: u64) -> Option<Rgba> {
+    /// A thumbnail from a system thumbnailer (video frame, cover art, PDF page...), stored like our own.
+    pub fn generate_external(&self, path: &Path, uri: &str, mtime: i64, size: u64) -> Option<Rgba> {
+        self.make(path, uri, mtime, size, |p| self.external(p, uri))
+    }
+
+    /// A picture: decoded here, else (a type our decoders lack, e.g. AVIF) by a system thumbnailer.
+    pub fn generate_picture(&self, path: &Path, uri: &str, mtime: i64, size: u64) -> Option<Rgba> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.make(path, uri, mtime, size, |p| decode_scaled(p).or_else(|| crate::thumbnailers::can_make(&name).then(|| self.external(p, uri)).flatten()))
+    }
+
+    fn external(&self, path: &Path, uri: &str) -> Option<Rgba> {
+        let dir = self.root.join("normal");
+        fs::create_dir_all(&dir).ok()?;
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let out = dir.join(format!(".minice-files-{}-{}.png", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let made = crate::thumbnailers::make(path, uri, &out, SIZE);
+        let img = if made { decode_scaled(&out) } else { None };
+        let _ = fs::remove_file(&out);
+        img
+    }
+
+    /// Run `produce` unless a fail marker for (uri, mtime) exists; store its result, or a fail marker.
+    fn make(&self, path: &Path, uri: &str, mtime: i64, size: u64, produce: impl FnOnce(&Path) -> Option<Rgba>) -> Option<Rgba> {
         if self.failed(uri, mtime) || size > MAX_FILE {
             return None;
         }
         // decoders can panic on hostile files: never let that take the app down
-        let res = std::panic::catch_unwind(|| decode_scaled(path));
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| produce(path)));
         match res {
             Ok(Some(img)) => {
                 let _ = self.store(&self.path_normal(uri), &img, uri, mtime, size);
@@ -199,15 +225,58 @@ pub struct Req {
     pub path: PathBuf,
     pub mtime: i64,
     pub size: u64,
-    /// Generate when not cached (images we can decode); else only look up the shared cache.
-    pub generate: bool,
+    pub source: Source,
+}
+
+/// How to get a preview when the shared cache has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A picture we decode ourselves.
+    Decode,
+    /// A system thumbnailer (or nothing, when none handles the type).
+    External,
+    /// A `.desktop` launcher: its app's icon.
+    AppIcon,
+}
+
+impl Source {
+    /// The source for a file, or `None` when it gets no preview.
+    pub fn for_file(name: &str, kind: crate::kind::Kind) -> Option<Source> {
+        use crate::kind::Kind;
+        let ext = crate::kind::ext_of(name).map(|x| x.to_ascii_lowercase());
+        match (kind, ext.as_deref()) {
+            (_, Some("desktop")) => Some(Source::AppIcon),
+            (Kind::Image, Some("png" | "jpg" | "jpeg" | "gif" | "webp")) => Some(Source::Decode),
+            (Kind::Image | Kind::Video | Kind::Audio | Kind::Pdf | Kind::Document, _) => Some(Source::External),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Preview {
+    /// Pixels that fill the tile (cropped to it).
+    Picture(Rgba),
+    /// An app icon file (SVG or PNG), drawn as it is, without the tile.
+    Icon(PathBuf),
 }
 
 #[derive(Debug, Clone)]
 pub struct Done {
     pub gen: u64,
     pub key: u32,
-    pub img: Option<Rgba>,
+    pub img: Option<Preview>,
+}
+
+/// The icon file of a `.desktop` launcher (`Icon=` looked up in the desktop's icon theme).
+pub fn app_icon(desktop_file: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    let mut text = String::new();
+    fs::File::open(desktop_file).ok()?.take(256 << 10).read_to_string(&mut text).ok()?;
+    let name = minice_glass::icons::desktop_entry_icon(&text)?;
+    static ENV: std::sync::OnceLock<(Option<String>, Vec<PathBuf>)> = std::sync::OnceLock::new();
+    let (theme, dirs) = ENV.get_or_init(|| (minice_glass::icons::current_theme(), minice_glass::icons::data_dirs()));
+    minice_glass::icons::find_icon(&name, theme.as_deref(), SIZE, dirs)
 }
 
 struct Shared {
@@ -244,9 +313,7 @@ impl Pool {
                             q = sh.cv.wait(q).unwrap();
                         }
                     };
-                    let uri = uri_for(&req.path);
-                    let img = cache.lookup(&uri, req.mtime).or_else(|| if req.generate { cache.generate(&req.path, &uri, req.mtime, req.size) } else { None });
-                    sink(Done { gen: req.gen, key: req.key, img });
+                    sink(Done { gen: req.gen, key: req.key, img: preview(&cache, &req) });
                 }
             });
         }
@@ -262,6 +329,24 @@ impl Pool {
     }
 }
 
+/// The preview for one request: the shared cache, else made by its source.
+fn preview(cache: &Cache, req: &Req) -> Option<Preview> {
+    if req.source == Source::AppIcon {
+        return app_icon(&req.path).map(Preview::Icon);
+    }
+    let uri = uri_for(&req.path);
+    if let Some(img) = cache.lookup(&uri, req.mtime) {
+        return Some(Preview::Picture(img));
+    }
+    let name = req.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let img = match req.source {
+        Source::Decode => cache.generate_picture(&req.path, &uri, req.mtime, req.size),
+        Source::External if crate::thumbnailers::can_make(&name) => cache.generate_external(&req.path, &uri, req.mtime, req.size),
+        _ => None,
+    };
+    img.map(Preview::Picture)
+}
+
 #[cfg(test)]
 mod crop_tests {
     use super::*;
@@ -270,12 +355,17 @@ mod crop_tests {
     fn crops_the_middle_square() {
         // 4 x 2: columns 0..4, the middle square is columns 1 and 2
         let px: Vec<u8> = (0..8u8).flat_map(|i| [i, 0, 0, 255]).collect();
-        let (w, h, out) = crop_square(4, 2, px);
+        let (w, h, out) = crop_square(4, 2, px, false);
         assert_eq!((w, h), (2, 2));
         let reds: Vec<u8> = out.chunks(4).map(|c| c[0]).collect();
         assert_eq!(reds, vec![1, 2, 5, 6]);
-        let (w, h, _) = crop_square(3, 3, vec![0; 36]);
+        let (w, h, _) = crop_square(3, 3, vec![0; 36], false);
         assert_eq!((w, h), (3, 3));
+        // 2 x 4 (a page): the top square is rows 0 and 1, the middle one rows 1 and 2
+        let page: Vec<u8> = (0..8u8).flat_map(|i| [i, 0, 0, 255]).collect();
+        let reds = |v: Vec<u8>| v.chunks(4).map(|c| c[0]).collect::<Vec<u8>>();
+        assert_eq!(reds(crop_square(2, 4, page.clone(), true).2), vec![0, 1, 2, 3]);
+        assert_eq!(reds(crop_square(2, 4, page, false).2), vec![2, 3, 4, 5]);
     }
 }
 
@@ -301,7 +391,7 @@ mod tests {
         img.save(&p).unwrap();
         let m = fs::metadata(&p).unwrap();
         let uri = uri_for(&p);
-        let t = cache.generate(&p, &uri, m.mtime(), m.len()).unwrap();
+        let t = cache.generate_picture(&p, &uri, m.mtime(), m.len()).unwrap();
         assert_eq!((t.w, t.h), (128, 64));
         let stored = cache.path_normal(&uri);
         assert!(stored.is_file());
@@ -312,7 +402,7 @@ mod tests {
         let bad = d.join("bad.png");
         fs::write(&bad, b"\x89PNG\r\n\x1a\nnot really").unwrap();
         let bu = uri_for(&bad);
-        assert!(cache.generate(&bad, &bu, 5, 20).is_none());
+        assert!(cache.generate_picture(&bad, &bu, 5, 20).is_none());
         assert!(cache.failed(&bu, 5));
         fs::remove_dir_all(d).unwrap();
     }
@@ -328,7 +418,7 @@ mod tests {
         for i in 0..3 {
             img.save(d.join(format!("{i}.png"))).unwrap();
         }
-        let req = |k: u32| Req { gen: 1, key: k, path: d.join(format!("{k}.png")), mtime: 0, size: 100, generate: true };
+        let req = |k: u32| Req { gen: 1, key: k, path: d.join(format!("{k}.png")), mtime: 0, size: 100, source: Source::Decode };
         pool.set_wanted(vec![req(0), req(1)]);
         pool.set_wanted(vec![req(2)]);
         let mut got = vec![];
@@ -339,4 +429,61 @@ mod tests {
         assert!(got.len() <= 2, "{got:?}");
         fs::remove_dir_all(d).unwrap();
     }
+
+    #[test]
+    fn source_by_kind_and_extension() {
+        use crate::kind::Kind;
+        assert_eq!(Source::for_file("a.PNG", Kind::Image), Some(Source::Decode));
+        assert_eq!(Source::for_file("a.avif", Kind::Image), Some(Source::External));
+        assert_eq!(Source::for_file("a.mp4", Kind::Video), Some(Source::External));
+        assert_eq!(Source::for_file("a.pdf", Kind::Pdf), Some(Source::External));
+        assert_eq!(Source::for_file("a.mp3", Kind::Audio), Some(Source::External));
+        assert_eq!(Source::for_file("org.kde.konsole.desktop", Kind::Executable), Some(Source::AppIcon));
+        assert_eq!(Source::for_file("notes.txt", Kind::Text), None);
+        assert_eq!(Source::for_file("a.zip", Kind::Archive), None);
+    }
+
+    #[test]
+    fn previews_from_each_source() {
+        let d = tempdir("previews");
+        let cache = Cache { root: d.join("cache/thumbnails") };
+        let req = |name: &str, source| {
+            let p = d.join(name);
+            let m = fs::metadata(&p).unwrap();
+            Req { gen: 1, key: 0, path: p, mtime: m.mtime(), size: m.len(), source }
+        };
+        // a picture we decode
+        image::RgbaImage::from_pixel(300, 100, image::Rgba([9, 99, 199, 255])).save(d.join("wide.png")).unwrap();
+        match preview(&cache, &req("wide.png", Source::Decode)) {
+            Some(Preview::Picture(img)) => assert_eq!((img.w, img.h), (128, 43)),
+            p => panic!("{p:?}"),
+        }
+        // and it is in the shared cache now
+        assert!(cache.lookup(&uri_for(&d.join("wide.png")), fs::metadata(d.join("wide.png")).unwrap().mtime()).is_some());
+        // a launcher: its Icon= (an absolute path needs no theme)
+        let icon = d.join("app.svg");
+        fs::write(&icon, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        fs::write(d.join("app.desktop"), format!("[Desktop Entry]\nType=Application\nName=App\nIcon={}\n", icon.display())).unwrap();
+        match preview(&cache, &req("app.desktop", Source::AppIcon)) {
+            Some(Preview::Icon(p)) => assert_eq!(p, icon),
+            p => panic!("{p:?}"),
+        }
+        fs::write(d.join("noicon.desktop"), "[Desktop Entry]\nName=X\nIcon=/nonexistent/icon.png\n").unwrap();
+        assert!(preview(&cache, &req("noicon.desktop", Source::AppIcon)).is_none());
+        // a PDF's first page through pdftoppm (or a thumbnailer), where one is installed
+        if crate::thumbnailers::can_make("doc.pdf") {
+            fs::write(d.join("doc.pdf"), MINIMAL_PDF).unwrap();
+            match preview(&cache, &req("doc.pdf", Source::External)) {
+                Some(Preview::Picture(img)) => assert!(img.w <= SIZE && img.h <= SIZE && img.h > img.w, "a portrait page: {}x{}", img.w, img.h),
+                p => panic!("{p:?}"),
+            }
+        }
+        // nothing makes a preview of this: no fail marker, nothing
+        fs::write(d.join("x.unknownext"), "?").unwrap();
+        assert!(preview(&cache, &req("x.unknownext", Source::External)).is_none());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// One empty A4-ish page (poppler repairs the missing xref).
+    const MINIMAL_PDF: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 420]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
 }

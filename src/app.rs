@@ -9,7 +9,7 @@ use crate::ops::{self, trash::Trash, Answer, Choice, Conflict, Undo};
 use crate::places::{self, Place, PlaceIcon};
 use crate::tabs::Tabs;
 use crate::thumbs;
-use crate::ui::file_view::{Geom, Mode, Thumb, ViewEvent};
+use crate::ui::file_view::{Geom, Mode, Thumb, ThumbLook, ViewEvent};
 use crate::ui::tiles::Special;
 use iced::futures::channel::mpsc;
 use iced::keyboard::Modifiers;
@@ -600,12 +600,11 @@ impl App {
                 continue;
             }
             let e = self.listing.entry(idx);
-            use crate::kind::Kind;
-            let generate = e.kind == Kind::Image && matches!(crate::kind::ext_of(&e.name).map(|x| x.to_ascii_lowercase()).as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"));
-            if !(generate || matches!(e.kind, Kind::Image | Kind::Video | Kind::Pdf | Kind::Document)) {
+            if e.is_dir() {
                 continue;
             }
-            reqs.push(thumbs::Req { gen, key: idx, path: self.listing.path_of(idx), mtime: e.mtime, size: e.size, generate });
+            let Some(source) = thumbs::Source::for_file(&e.name, e.kind) else { continue };
+            reqs.push(thumbs::Req { gen, key: idx, path: self.listing.path_of(idx), mtime: e.mtime, size: e.size, source });
         }
         self.pool.set_wanted(reqs);
         // keep memory bounded: drop thumbnails far from the view
@@ -748,12 +747,16 @@ impl App {
                 let d = Arc::try_unwrap(d).unwrap_or_else(|a| thumbs::Done { gen: a.gen, key: a.key, img: a.img.clone() });
                 if d.gen == self.listing.gen {
                     match d.img {
-                        Some(img) => {
-                            // tiles are square: the thumbnail fills its tile, cropped to the middle
-                            let (w, h, px) = crate::thumbs::crop_square(img.w, img.h, img.px);
+                        Some(thumbs::Preview::Picture(img)) => {
+                            // tiles are square: the picture fills its tile, cropped to the middle (a page: its top)
+                            use crate::kind::Kind;
+                            let top = matches!(self.listing.entries.get(d.key as usize).map(|e| e.kind), Some(Kind::Pdf | Kind::Document));
+                            let (w, h, px) = crate::thumbs::crop_square(img.w, img.h, img.px, top);
                             let handle = iced::advanced::image::Handle::from_rgba(w, h, px);
-                            let _ = (w, h);
-                            self.thumbs.insert(d.key, Thumb { handle, born: Instant::now() });
+                            self.thumbs.insert(d.key, Thumb { look: ThumbLook::Fill(handle), born: Instant::now() });
+                        }
+                        Some(thumbs::Preview::Icon(path)) => {
+                            self.thumbs.insert(d.key, Thumb { look: ThumbLook::Icon(minice_glass::titlebar::TileIcon::from_path(path)), born: Instant::now() });
                         }
                         None => {
                             self.thumb_none.insert(d.key);

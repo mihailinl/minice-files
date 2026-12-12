@@ -223,8 +223,15 @@ pub enum ViewEvent {
 }
 
 pub struct Thumb {
-    pub handle: iced::advanced::image::Handle,
+    pub look: ThumbLook,
     pub born: Instant,
+}
+
+pub enum ThumbLook {
+    /// A picture filling the tile (cropped square, the tile's radius).
+    Fill(iced::advanced::image::Handle),
+    /// An app icon in place of the tile: an app's icon has its own shape, so no glass tile behind it.
+    Icon(minice_glass::titlebar::TileIcon),
 }
 
 pub struct FileView<'a, Message> {
@@ -408,6 +415,30 @@ impl<'a, Message> FileView<'a, Message> {
         };
         (first..last.min(n)).filter(|&p| intersects(g.item_rect(p), r)).collect()
     }
+}
+
+/// An app icon over the whole tile square (icon themes leave their own margin inside the square).
+fn draw_app_icon(r: &mut R, icon: &minice_glass::titlebar::TileIcon, rect: Rectangle, opacity: f32, clip: Rectangle) {
+    use iced::advanced::image::Renderer as _;
+    use iced::advanced::svg::Renderer as _;
+    let at = Rectangle { x: rect.x.round(), y: rect.y.round(), width: rect.width.round(), height: rect.height.round() };
+    match icon {
+        minice_glass::titlebar::TileIcon::Svg(h) => r.draw_svg(iced::advanced::svg::Svg::new(h.clone()).opacity(opacity), at, clip),
+        minice_glass::titlebar::TileIcon::Image(h) => r.draw_image(iced::advanced::image::Image::new(h.clone()).opacity(opacity), at, clip),
+    }
+}
+
+/// A video's mark on its picture: a dark round plate with a play triangle in the lower right corner.
+fn play_badge(r: &mut R, tile: Rectangle, alpha: f32) {
+    let d = (tile.width * 0.34).round().clamp(16.0, 30.0);
+    let inset = (tile.width * 0.07).round().max(4.0);
+    let plate = Rectangle { x: tile.x + tile.width - d - inset, y: tile.y + tile.height - d - inset, width: d, height: d };
+    r.fill_quad(
+        Quad { bounds: plate, border: Border { radius: (d / 2.0).into(), width: 1.0, color: Color { a: 0.28 * alpha, ..Color::WHITE } }, ..Default::default() },
+        Color { r: 0.03, g: 0.035, b: 0.05, a: 0.55 * alpha },
+    );
+    let g = Rectangle { x: plate.x + d * 0.06, ..plate };
+    glyph::draw(r, glyph::PLAY, 2.4, g, (d * 0.62).round(), Color { a: 0.95 * alpha, ..Color::WHITE });
 }
 
 fn intersects(a: Rectangle, b: Rectangle) -> bool {
@@ -843,22 +874,37 @@ impl<'a, Message> FileView<'a, Message> {
         a
     }
 
-    /// A tile: the glass tile with its glyph, or the thumbnail filling it. Edges are collected for one batch.
+    /// A tile: the glass tile with its glyph, or the thumbnail filling it, or an app's icon instead of the tile (the
+    /// tile fades out as the icon fades in). Edges are collected for one batch.
     #[allow(clippy::too_many_arguments)]
     fn draw_tile(&self, r: &mut R, idx: u32, rect: Rectangle, radius: f32, glyph_size: f32, alpha: f32, shadow: bool, now: Instant, clip: Rectangle, edges: &mut Vec<(Rectangle, f32, f32)>, glyphs: &mut Vec<(&'static str, Rectangle, f32, Color)>) {
+        let thumb = self.thumbs.get(&idx);
+        let fade = thumb.map(|t| (now.saturating_duration_since(t.born).as_secs_f32() / THUMB_FADE.as_secs_f32()).clamp(0.0, 1.0)).unwrap_or(0.0);
+        let icon = matches!(thumb.map(|t| &t.look), Some(ThumbLook::Icon(_)));
         let (base, g, ink) = self.look(idx);
-        titlebar::tile_quads(r, rect, radius, base, shadow, alpha);
-        edges.push((rect, radius, alpha));
-        let fade = self.thumbs.get(&idx).map(|t| (now.saturating_duration_since(t.born).as_secs_f32() / THUMB_FADE.as_secs_f32()).clamp(0.0, 1.0)).unwrap_or(0.0);
+        // the tile under an app icon goes away with the fade; under a picture it stays (the picture covers it)
+        let tile_a = if icon { alpha * (1.0 - fade) } else { alpha };
+        if tile_a > 0.002 {
+            titlebar::tile_quads(r, rect, radius, base, shadow, tile_a);
+            edges.push((rect, radius, tile_a));
+        }
         if fade < 1.0 {
             glyphs.push((g, rect, glyph_size, with_alpha(ink, ink.a * alpha * (1.0 - fade))));
         }
-        if let Some(t) = self.thumbs.get(&idx) {
-            r.draw_image(
-                iced::advanced::image::Image { handle: t.handle.clone(), filter_method: iced::advanced::image::FilterMethod::Linear, rotation: Radians(0.0), border_radius: radius.into(), opacity: alpha * fade, snap: true },
-                rect,
-                clip,
-            );
+        match thumb.map(|t| &t.look) {
+            Some(ThumbLook::Fill(handle)) => {
+                r.draw_image(
+                    iced::advanced::image::Image { handle: handle.clone(), filter_method: iced::advanced::image::FilterMethod::Linear, rotation: Radians(0.0), border_radius: radius.into(), opacity: alpha * fade, snap: true },
+                    rect,
+                    clip,
+                );
+                if self.listing.entry(idx).kind == crate::kind::Kind::Video && rect.width >= 40.0 {
+                    // its own layer: a quad in this layer would be drawn under the images
+                    r.with_layer(clip, |r| play_badge(r, rect, alpha * fade));
+                }
+            }
+            Some(ThumbLook::Icon(icon)) => draw_app_icon(r, icon, rect, alpha * fade, clip),
+            None => {}
         }
     }
 

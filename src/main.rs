@@ -12,6 +12,7 @@ mod ops;
 mod places;
 mod script;
 mod tabs;
+mod thumbnailers;
 mod thumbs;
 mod ui;
 mod view;

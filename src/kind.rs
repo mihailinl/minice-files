@@ -32,6 +32,9 @@ impl Kind {
         if is_3d_model(e) {
             return format!("{e} model");
         }
+        if e == "DESKTOP" {
+            return "App launcher".into();
+        }
         match self {
             Kind::Folder => "Folder".into(),
             Kind::Image => format!("{e} image").trim_start().into(),
