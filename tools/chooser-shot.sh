@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One file chooser state on a compositor screenshot, cropped like the handoff's screens (the dialog plus 64 logical
-# px around it, at 100 %), in a vplasma test session on the chooser fixture; then Escape closes the dialog.
+# px around it, at 100 %, the margin blurred), in a vplasma test session on the chooser fixture; then Escape closes
+# the dialog.
 #   tools/chooser-shot.sh SESSION NAME SCRIPT|- [vfiles options] -- client-args...   -> $OUT/NAME.png
 # client-args go to tools/portal-client.py impl (METHOD HANDLE OPT=VALUE...); `@HOME` in them is the fixture's home.
 # Env: OUT (default ~/buildfs/tmp/files-shots/chooser), SETTLE (s, default 4), SCALE (1.25), BIN (default debug build).
@@ -27,6 +28,8 @@ read -r x y w h <<<"$geo"
 m=64
 px() { python3 -c "print(round($1 * $SCALE))"; }
 magick "$full" -crop "$(px $((w + 2 * m)))x$(px $((h + 2 * m)))+$(px $((x - m)))+$(px $((y - m)))" +repage -resize "$((w + 2 * m))x$((h + 2 * m))!" "$OUT/$name.png"
+# the margin shows the session's desktop, whose icons are the owner's real Desktop folder: blur it past reading
+magick "$OUT/$name.png" -blur 0x16 \( "$OUT/$name.png" -crop "${w}x$h+$m+$m" +repage \) -geometry "+$m+$m" -composite "$OUT/$name.png"
 rm -f "$full"
 # Escape twice: a sheet first, then the dialog
 "$VD/vinput.sh" "$session" key 1 wait 300 key 1 >/dev/null 2>&1 || true
