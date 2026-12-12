@@ -112,7 +112,9 @@ impl App {
             layers.push(self.replace_sheet(ui, target, t));
         }
         let all = stack(layers).width(Length::Fill).height(Length::Fill);
-        frame::glass_frame(all, self.glass.frame_look(), Message::Resize).into()
+        // §6 motion: the dialog rises 10 px and scales from 96 % as it opens (none with reduced motion)
+        let risen = self.motion.risen(minice_glass::motion::reduced(), std::time::Instant::now());
+        minice_glass::rise::rise(frame::glass_frame(all, self.glass.frame_look(), Message::Resize), risen).into()
     }
 
     fn chooser_header<'a>(&'a self, ui: &'a ChooserUi) -> Element<'a, Message> {

@@ -201,6 +201,24 @@ pub struct Motion {
     pub info: Tween,
     /// the copy toast, 0..1 (320 ms)
     pub toast: Tween,
+    /// the file chooser rising into place as it opens, 0..1 (§6: 300 ms; Files' window is at 1)
+    pub rise: Tween,
+}
+
+impl Motion {
+    pub fn new(chooser: bool) -> Motion {
+        let rise = Duration::from_millis(minice_glass::rise::RISE_MS);
+        Motion { info: Tween::new(1.0, Duration::from_millis(300)), toast: Tween::new(0.0, Duration::from_millis(320)), rise: Tween::new(if chooser { 0.0 } else { 1.0 }, rise) }
+    }
+
+    /// How far the chooser has risen (1 with reduced motion: it is simply there).
+    pub fn risen(&self, reduced: bool, now: Instant) -> f32 {
+        if reduced {
+            1.0
+        } else {
+            self.rise.value(now)
+        }
+    }
 }
 
 pub struct App {
@@ -389,7 +407,7 @@ impl App {
             info: None,
             info_for: None,
             zoom: 0.5,
-            motion: Motion { info: Tween::new(1.0, Duration::from_millis(300)), toast: Tween::new(0.0, Duration::from_millis(320)) },
+            motion: Motion::new(args.chooser.is_some()),
             favorites_by_path: HashMap::new(),
             chooser: args.chooser.map(|r| Box::new(crate::portal::dialog::ChooserUi::new(r))),
         };
@@ -792,6 +810,8 @@ impl App {
         match msg {
             Message::WindowId(id) => {
                 self.window = id;
+                // the chooser rises once its window is there
+                self.motion.rise.set(1.0, Instant::now());
                 if let Some(id) = id {
                     // our own Wayland objects on iced's connection: drag-out, drop-in, blur, shadow
                     let raw = window::run(id, |w| (Dnd::attach(w), WindowFx::attach(w).map(Arc::new))).map(|(d, f)| Message::WindowRaw(d, f));
@@ -1559,7 +1579,7 @@ fn chrome_moving(m: &Motion, menu_opened: Option<Instant>, reduced: bool, now: I
         return false;
     }
     let menu = menu_opened.is_some_and(|t| now.saturating_duration_since(t) < crate::view::overlays::MENU_IN);
-    m.info.running(now) || m.toast.running(now) || menu
+    m.info.running(now) || m.toast.running(now) || m.rise.running(now) || menu
 }
 
 pub(crate) fn trace_on() -> bool {
@@ -1641,7 +1661,7 @@ mod tests {
     #[test]
     fn a_shown_copy_toast_does_not_rebuild_the_view_every_frame() {
         let t0 = Instant::now();
-        let mut m = Motion { info: Tween::new(1.0, Duration::from_millis(300)), toast: Tween::new(0.0, Duration::from_millis(320)) };
+        let mut m = Motion::new(false);
         let t1 = t0 + Duration::from_secs(1);
         assert!(!chrome_moving(&m, None, false, t1));
         m.toast.set(1.0, t1);
@@ -1651,6 +1671,21 @@ mod tests {
         let t2 = t1 + Duration::from_secs(5);
         assert!(chrome_moving(&m, Some(t2), false, t2 + Duration::from_millis(50)), "a menu fades in");
         assert!(!chrome_moving(&m, Some(t2), true, t2 + Duration::from_millis(50)), "nothing moves with reduced motion");
+    }
+
+    #[test]
+    fn the_chooser_rises_once_its_window_is_there() {
+        let t0 = Instant::now();
+        let mut m = Motion::new(true);
+        assert_eq!(m.risen(false, t0), 0.0, "drawn low and small until the window exists");
+        assert_eq!(m.risen(true, t0), 1.0, "reduced motion: in place at once");
+        assert!(!chrome_moving(&m, None, false, t0));
+        m.rise.set(1.0, t0);
+        assert!(chrome_moving(&m, None, false, t0 + Duration::from_millis(150)), "frames while it rises");
+        assert!(!chrome_moving(&m, None, true, t0 + Duration::from_millis(150)), "none with reduced motion");
+        assert_eq!(m.risen(false, t0 + Duration::from_millis(minice_glass::rise::RISE_MS)), 1.0);
+        assert!(!chrome_moving(&m, None, false, t0 + Duration::from_millis(minice_glass::rise::RISE_MS + 10)));
+        assert_eq!(Motion::new(false).risen(false, t0), 1.0, "Files' own window does not rise");
     }
 
     #[test]
