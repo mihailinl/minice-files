@@ -2,6 +2,8 @@
 # install.sh (over an install from before the org.minice.Files rename), then the uninstall.sh copy it leaves in
 # $XDG_DATA_HOME/minice-files, under a throwaway $HOME (a stub binary, no build): every installed file is there under
 # one name, the old names are gone, and the copy removes all of it without the repo.
+# Then --file-dialogs: refused for the placeholder dialog; switched on and off again, the user's portals.conf comes
+# back byte for byte (or goes, if there was none), and edits made after install survive.
 #   tools/test-install.sh     (exit 0 = pass)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -9,7 +11,8 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/files-test-install.XXXXXX")
 trap 'rm -rf "$root"' EXIT
 export HOME=$root/home XDG_DATA_HOME=$root/home/.local/share XDG_CONFIG_HOME=$root/home/.config
 mkdir -p "$HOME" "$root/target/release"
-printf '#!/bin/sh\nexit 0\n' >"$root/target/release/minice-files"
+# the stub answers --chooser-ui-kind like the real binary: "placeholder" until the designed dialog exists
+printf '#!/bin/sh\n[ "$1" = --chooser-ui-kind ] && echo "${STUB_KIND:-placeholder}"\nexit 0\n' >"$root/target/release/minice-files"
 chmod +x "$root/target/release/minice-files"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -38,3 +41,51 @@ cmp -s "$here/uninstall.sh" "$XDG_DATA_HOME/minice-files/uninstall.sh" || fail "
 left=$(find "$HOME" -type f | grep -E 'minice-files|org\.minice\.Files' || true)
 [[ -z $left ]] || fail "left after uninstall: $left"
 echo "PASS install.sh / uninstall.sh copy"
+
+# --- file dialogs ---
+export XDG_CURRENT_DESKTOP=KDE
+conf=$XDG_CONFIG_HOME/xdg-desktop-portal/kde-portals.conf
+portal=$XDG_DATA_HOME/xdg-desktop-portal/portals/minice.portal
+dsvc=$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.minice.service
+inst() { CARGO_TARGET_DIR=$root/target "$here/install.sh" --no-build "$@" >/dev/null; }
+
+# the placeholder dialog is refused, and nothing about dialogs is written
+if inst --file-dialogs 2>/dev/null; then fail "--file-dialogs installed the placeholder dialog"; fi
+[[ ! -e $portal && ! -e $conf ]] || fail "a refused --file-dialogs still wrote portal files"
+
+# a user file with its own lines: they stay, the FileChooser line is ours, uninstall gives the file back exactly
+mkdir -p "$(dirname "$conf")"
+printf '# my portals\n[preferred]\ndefault=kde;gtk\norg.freedesktop.impl.portal.FileChooser=gtk\norg.freedesktop.impl.portal.Secret=kwallet\n' >"$conf"
+cp -p "$conf" "$root/original.conf"
+MINICE_FILES_ALLOW_PLACEHOLDER=1 inst --file-dialogs
+[[ -f $portal ]] && grep -qx 'Interfaces=org.freedesktop.impl.portal.FileChooser' "$portal" || fail "no minice.portal"
+grep -qx 'DBusName=org.freedesktop.impl.portal.desktop.minice' "$portal" || fail "minice.portal names another bus name"
+grep -qx "Exec=$HOME/.local/bin/minice-files --portal" "$dsvc" || fail "no D-Bus service for the portal"
+grep -qx 'org.freedesktop.impl.portal.FileChooser=minice;kde;gtk' "$conf" || fail "FileChooser is not minice first: $(cat "$conf")"
+[[ $(grep -c 'FileChooser=' "$conf") == 1 ]] || fail "the old FileChooser line is still there"
+grep -qx 'org.freedesktop.impl.portal.Secret=kwallet' "$conf" && grep -qx '# my portals' "$conf" || fail "the user's lines were lost"
+# the FileChooser line is inside [preferred]
+awk '/^\[/{s=$0} /FileChooser=minice/{print s}' "$conf" | grep -qx '\[preferred\]' || fail "the line is outside [preferred]"
+# installing twice keeps the first backup
+MINICE_FILES_ALLOW_PLACEHOLDER=1 inst --file-dialogs
+"$XDG_DATA_HOME/minice-files/uninstall.sh" --file-dialogs >/dev/null
+cmp -s "$conf" "$root/original.conf" || fail "uninstall --file-dialogs did not restore the user's file exactly"
+[[ ! -e $portal && ! -e $dsvc ]] || fail "portal files left after uninstall --file-dialogs"
+[[ -x $HOME/.local/bin/minice-files ]] || fail "uninstall --file-dialogs removed Files itself"
+
+# no user file before: one is written from the system's (or a minimal one), and removed again
+rm -f "$conf"
+STUB_KIND=minice inst --file-dialogs
+grep -q '^org.freedesktop.impl.portal.FileChooser=minice' "$conf" || fail "no FileChooser line in a new file"
+grep -q '^default=' "$conf" || fail "the new file has no default= line"
+"$XDG_DATA_HOME/minice-files/uninstall.sh" --file-dialogs >/dev/null
+[[ ! -e $conf ]] || fail "the file install.sh created is still there"
+
+# edited after install: the edit stays, only our line goes; a full uninstall switches dialogs off too
+STUB_KIND=minice inst --file-dialogs
+echo 'org.freedesktop.impl.portal.Screenshot=kde' >>"$conf"
+(cd "$root" && "$XDG_DATA_HOME/minice-files/uninstall.sh" >/dev/null)
+grep -qx 'org.freedesktop.impl.portal.Screenshot=kde' "$conf" || fail "the user's edit after install was lost"
+! grep -q 'FileChooser=minice' "$conf" || fail "the minice line survived a full uninstall"
+[[ ! -e $portal && ! -e $dsvc && ! -e $HOME/.local/bin/minice-files ]] || fail "a full uninstall left files"
+echo "PASS install.sh --file-dialogs / uninstall.sh --file-dialogs"
