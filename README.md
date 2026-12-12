@@ -2,7 +2,8 @@
 
 A fast file manager for the Linux desktop, in the Minice glass style: a translucent, blurred window that takes its
 colours, accent and window-button layout from your desktop and follows them live. Written in Rust with
-[iced](https://iced.rs) 0.14 and the software renderer (about 25 MB of memory), on Wayland. MIT licensed.
+[iced](https://iced.rs) 0.14 (the GPU renderer, or the software one on a machine without a GPU), on Wayland. MIT
+licensed.
 
 ![Grid view with the information panel](docs/screenshots/grid.png)
 
@@ -52,7 +53,7 @@ Files uses the shared kit [minice-glass](../minice-glass) by path, so check both
 git clone <minice-glass>  minice-glass
 git clone <minice-files>  minice-files
 cd minice-files
-cargo build --release          # target/release/minice-files
+cargo build --release          # target/release/minice-files (--no-default-features: software rendering only)
 ./install.sh                   # builds, then installs for your user only
 ```
 
@@ -99,8 +100,9 @@ selected, as does naming a file instead of a folder.
 | `script.rs` | Scripted runs for screenshots and measurements (`--script FILE`) |
 
 [minice-glass](../minice-glass) holds what the Minice apps share: reading the desktop's theme live, the colour
-tokens, the glass window frame and title bar, blur and shadow, motion, fonts and glyphs. It also vendors two patched
-crates (a softbuffer that keeps the alpha channel, tiny-skia rendering fixes); `Cargo.toml` applies them.
+tokens, the glass window frame and title bar, blur and shadow, motion, fonts and glyphs. It also vendors three patched
+crates (a softbuffer that keeps the alpha channel, tiny-skia rendering fixes, a wgpu renderer whose window keeps
+an 8-bit alpha); `Cargo.toml` applies them.
 
 ## Development
 

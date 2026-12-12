@@ -41,8 +41,9 @@ fn main() -> iced::Result {
     let t0 = std::time::Instant::now();
     #[cfg(feature = "profile")]
     profile::from_env();
-    // The renderer is tiny-skia only (no wgpu in the build): PSS near 25 MB against about 110 MB for wgpu, and the
-    // vendored softbuffer keeps the window's alpha for the blur behind it.
+    // The renderer: wgpu where there is a GPU (iced falls back to tiny-skia by itself; ICED_BACKEND overrides). Both
+    // keep the window's alpha for the blur behind it (glass's patched iced_wgpu and softbuffer). Scrolling is what
+    // decided it: see the `wgpu` feature in Cargo.toml.
     // The font database scan is the slowest part of the first frame: start it now, in parallel with the Wayland
     // connection and the window; the renderer later finds it ready.
     if std::env::var_os("MINICE_FILES_NO_PREWARM").is_none() {

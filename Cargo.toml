@@ -25,10 +25,13 @@ raw-window-handle = "0.6"
 pprof = { version = "0.15", optional = true }
 
 [features]
+default = ["wgpu"]
+# iced's GPU renderer, used when the machine has one, else tiny-skia (ICED_BACKEND overrides). Scrolling a big
+# window costs ~10 % of a core at 60 Hz with it against 75-85 % (and 30 frames/s) in software
+# (tools/scroll-bench.sh); --no-default-features builds a software-only binary 5.7 MB smaller.
+wgpu = ["iced/wgpu"]
 # A sampling profiler for measuring frames (src/profile.rs, tools/scroll-bench.sh PROFILE=); not in a normal build.
 profile = ["dep:pprof"]
-# iced's GPU renderer beside tiny-skia (measuring; ICED_BACKEND picks one)
-wgpu = ["iced/wgpu"]
 
 [profile.release]
 opt-level = 3
@@ -43,7 +46,8 @@ strip = false
 debug = "line-tables-only"
 
 # minice-glass's patches (see ../minice-glass/vendor/README.md): an Argb8888 softbuffer (a translucent tiny-skia
-# window) and iced_tiny_skia's damage/clip fixes. Patches apply only from the root being built, so they are here.
+# window), iced_tiny_skia's damage/clip fixes and iced_wgpu's 8-bit-alpha surface. Patches apply only from the root
+# being built, so they are here.
 [patch.crates-io]
 softbuffer = { path = "../minice-glass/vendor/softbuffer" }
 iced_tiny_skia = { path = "../minice-glass/vendor/iced_tiny_skia" }
