@@ -3,8 +3,8 @@
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
 Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 161 (+1 ignored: the session's fake
-UDisks2), glass 63, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
-image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), winit 8 (`cd vendor/winit && cargo test
+UDisks2), glass 64, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
+image,geometry`), iced_wgpu 4 (`cd vendor/iced_wgpu && cargo test --lib`), winit 8 (`cd vendor/winit && cargo test
 --lib -- wayland`), `tools/pointer-churn.sh files` and glass `tools/output-churn.sh` (sessions),
 `tools/portal-session-test.sh SESSION bus|portal`, `tools/chooser-parent-test.sh SESSION`, `tools/chooser-recent-test.sh SESSION`
 (file chooser, sessions), all green; clippy clean.
@@ -154,6 +154,24 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
   - Rise: glass `rise` draws the whole dialog 10 px low at 96 % and eases it into place in 300 ms (the renderer's
     transformation; layout and input unchanged), started when the window exists; none with reduced motion.
     `MINICE_SLOW_MOTION=10` slows it to look at (script `shot`s).
+
+- Lane 2026-12-12, smooth motion (owner: "not smooth"; smooth on his 190 Hz HDMI-A-1, choppy on the 260 Hz DP-1):
+  every animation now follows the display's frame callbacks (glass `frames()`), never a timer. The info panel, toast,
+  menus and the chooser's rise were stepped by a 60 a second timer (16 ms = 3.04 refreshes at 190 Hz, a steady
+  cadence; 4.16 at 260 Hz, 4 and 5 refreshes mixed: judder), the copy sheen by a 33 ms redraw; the file view's scroll,
+  springs and fades were already per frame (and smooth at 260 Hz before). `tools/anim-bench.sh SESSION SCENE HZ`
+  (copy | info | scroll | idle) on a session output at 260 Hz (`kscreen-doctor ...addCustomMode.2560.1440.260000.full`):
+
+  | scene (260 Hz) | before: frames/s, cadence | now | CPU before -> now | GPU ms/s before -> now | VRAM |
+  |---|---|---|---|---|---|
+  | info slide | 48 (60 Hz timer), 4-5 refreshes apart | 200 (every refresh while moving) | 6.5 -> 13.6 % | 14 -> 36 | 148 -> 116 MiB |
+  | copy sheen | 36 (33 ms), 8-9 refreshes apart | 260, every refresh | 3.5 -> 20.9 % (with the copy) | 16 -> 82 | 180 -> 132 MiB |
+  | scroll | 260, every refresh | 260, every refresh | 21.0 -> 20.4 % | 137 -> 98 | 180 -> 140 MiB |
+  | idle | none | none | 0 % | 0 | |
+
+  RSS / PSS 103-105 / 56-58 MiB in all. The GPU and VRAM drop is glass's iced_wgpu fix (meshes resolved only where
+  they are). A window moved between a 260 and a 190 Hz output switches rate at once (259.7 -> 189.4 -> 259.4 frames/s,
+  measured). Present mode stays Fifo (Mesa uses wp_fifo_v1); Mailbox paced worse in the session.
 
 ## Left, in priority order
 - File chooser: the parent's dim is KWin's (brightness 60 % + saturation 40 %), not black 42 %. During the 300 ms rise
