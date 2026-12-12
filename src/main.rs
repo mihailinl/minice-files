@@ -17,6 +17,8 @@ mod places;
 mod properties;
 mod script;
 mod tabs;
+#[cfg(test)]
+mod testbus;
 mod thumbnailers;
 mod thumbs;
 mod udisks;
