@@ -2,28 +2,17 @@
 //! deletes, renames nothing and opens no tabs or menus), and its own messages (`Msg`).
 use super::{accept, allowed, Action, ChooserUi, Selection, Variant, ANSWER};
 use crate::app::{App, MenuAction, Message};
-use crate::portal::foreign;
 use crate::portal::response::ChooserResult;
 use crate::ui::file_view::ViewEvent;
 use iced::keyboard::key::Named;
 use iced::keyboard::Key;
-use iced::{window, Task};
+use iced::Task;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The name field's widget id.
 pub const NAME_ID: &str = "chooser-name";
-
-/// The imported parent window (Debug for `Message`).
-#[derive(Clone)]
-pub struct ParentHandle(pub Arc<foreign::Imported>);
-
-impl std::fmt::Debug for ParentHandle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ParentHandle")
-    }
-}
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -39,7 +28,6 @@ pub enum Msg {
     /// a chip's ×: unselect that file
     Unpick(PathBuf),
     NewFolder,
-    Parent(Option<ParentHandle>),
     Counts(u64, Arc<HashMap<u32, u32>>),
 }
 
@@ -59,37 +47,12 @@ impl App {
         let Some(ui) = self.chooser.as_ref() else { return Task::none() };
         self.info_open = ui.variant.has_preview();
         self.mode = crate::ui::file_view::Mode::List;
-        let parent = self.chooser_parent_task();
-        let Some(ui) = self.chooser.as_ref() else { return parent };
+        let Some(ui) = self.chooser.as_ref() else { return Task::none() };
         if ui.variant == Variant::Save {
             let end = super::stem_end(&ui.name);
-            return Task::batch([parent, iced::widget::operation::focus(NAME_ID), iced::widget::operation::select_range(NAME_ID, 0, end)]);
+            return Task::batch([iced::widget::operation::focus(NAME_ID), iced::widget::operation::select_range(NAME_ID, 0, end)]);
         }
-        parent
-    }
-
-    /// Sit over the asking app's window (xdg-foreign), when it said which one: asked for at boot, so the parent is
-    /// set as early as iced lets us reach the window.
-    pub(crate) fn chooser_parent_task(&self) -> Task<Message> {
-        let Some(crate::portal::request::Parent::Wayland(handle)) = self.chooser.as_ref().map(|c| c.req.parent.clone()) else { return Task::none() };
-        window::oldest()
-            .then(move |id| {
-                let handle = handle.clone();
-                match id {
-                    Some(id) => window::run(id, move |w| match foreign::attach(w, &handle) {
-                        Ok(i) => {
-                            eprintln!("minice file chooser: over the asking window (xdg-foreign)");
-                            Some(ParentHandle(Arc::new(i)))
-                        }
-                        Err(e) => {
-                            eprintln!("minice file chooser: no parent window ({e:?})");
-                            None
-                        }
-                    }),
-                    None => Task::done(None),
-                }
-            })
-            .map(|p| Message::Chooser(Msg::Parent(p)))
+        Task::none()
     }
 
     /// The selection as the footer sees it: the files it can take, or the one folder selected.
@@ -291,7 +254,6 @@ impl App {
                     return self.menu_action(MenuAction::NewFolder);
                 }
             }
-            Msg::Parent(p) => ui.parent = p.map(|p| p.0),
             Msg::Counts(gen, counts) => {
                 if gen == self.listing.gen {
                     ui.counts = Arc::try_unwrap(counts).unwrap_or_else(|a| (*a).clone());

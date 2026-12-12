@@ -7,11 +7,11 @@
 //! - `request.rs` / `response.rs`: the portal's options -> `ChooserRequest`, `ChooserResult` -> the portal's reply.
 //! - `chooser.rs`: the seam. `Chooser::choose(ChooserRequest) -> ChooserResult`; the real one runs a dialog process
 //!   (`minice-files --chooser-ui`, request JSON on stdin, one result line on stdout).
-//! - `dialog/`: the dialog (handoff v8 §6), Files' own window in a chooser mode. `foreign.rs`: the parent window.
+//! - `dialog/`: the dialog (handoff v8 §6), Files' own window in a chooser mode; it opens over the asking window
+//!   (`minice_glass::dialog_parent`: xdg-foreign parent and xdg-dialog modal hint, set before the window maps).
 //! - `memory.rs`: the folder each app last used.
 pub mod chooser;
 pub mod dialog;
-pub mod foreign;
 pub mod memory;
 mod rawpath;
 pub mod request;
@@ -57,6 +57,11 @@ pub fn dialog_process() -> i32 {
 fn run_dialog(req: request::ChooserRequest) -> response::ChooserResult {
     minice_glass::kwin_effects::keep_own_frame(crate::APP_ID);
     let dir = req.start_folder.clone();
+    // over the asking window: winit sets the parent (and the modal hint that dims it) before the window first maps
+    if let request::Parent::Wayland(handle) = &req.parent {
+        minice_glass::dialog_parent::set_for_next_window(handle, req.modal);
+        eprintln!("minice file chooser: over the asking window (xdg-foreign{})", if req.modal { ", modal" } else { "" });
+    }
     let shots = std::env::var_os("MINICE_FILES_SHOTS").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
     let script = std::env::var_os("MINICE_FILES_SCRIPT").map(std::path::PathBuf::from);
     let args = crate::app::Args { dir, select: Vec::new(), service: false, script, shots, chooser: Some(req) };

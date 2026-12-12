@@ -12,7 +12,7 @@ use super::request::{ChooserRequest, Filter, Mode};
 use super::response::{ChooserResult, Chosen};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 /// The answer, set once by the dialog and read by `--chooser-ui` after the window closed.
 pub static ANSWER: OnceLock<ChooserResult> = OnceLock::new();
@@ -230,8 +230,6 @@ pub struct ChooserUi {
     /// folders' item counts for the list, for one listing generation
     pub counts: HashMap<u32, u32>,
     pub counts_gen: u64,
-    /// the asking window, imported through xdg-foreign (kept while the dialog lives)
-    pub parent: Option<Arc<super::foreign::Imported>>,
     /// a folder this dialog created and is naming: removed again if the naming is cancelled while it is empty
     pub created: Option<PathBuf>,
 }
@@ -257,7 +255,6 @@ impl ChooserUi {
             disabled_key: (u64::MAX, 0, None),
             counts: HashMap::new(),
             counts_gen: u64::MAX,
-            parent: None,
             created: None,
             req,
         }
