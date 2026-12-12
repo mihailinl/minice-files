@@ -11,7 +11,7 @@ VD=$HOME/dev/minice-desktop/tools
 mkdir -p "$OUT"
 "$here/vfiles.sh" "$session" "$@" -- --script "$script" >/dev/null
 sleep "$SETTLE"
-geo=$("$VD/vwindows.sh" "$session" | awk '$1 == "minice-files" { print $2, $3, $4, $5; exit }')
+geo=$("$VD/vwindows.sh" "$session" | awk '$1 == "org.minice.Files" { print $2, $3, $4, $5; exit }')
 full=$OUT/$name-full.png
 "$VD/vplasma.sh" shot "$session" "$full" >/dev/null
 "$here/vrun.sh" "$session" files stop

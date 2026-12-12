@@ -31,7 +31,9 @@ fn usage() -> ! {
 }
 
 /// The Wayland app id (also the .desktop file's name and the icon's).
-const APP_ID: &str = "minice-files";
+const APP_ID: &str = "org.minice.Files";
+/// The app id before 2026-12-11 (its KDE Rounded Corners exclusion is replaced by the new one).
+const OLD_APP_ID: &str = "minice-files";
 
 fn main() -> iced::Result {
     let t0 = std::time::Instant::now();
@@ -78,7 +80,7 @@ fn main() -> iced::Result {
     }
     // the size is chosen before the window exists (resizing after it opened breaks iced, see minice_glass::screen)
     let size = size.unwrap_or_else(|| ui::first_size(minice_glass::screen::smallest_logical_size().map(|(w, h)| Size::new(w as f32, h as f32))));
-    minice_glass::kwin_effects::keep_own_frame(APP_ID);
+    minice_glass::kwin_effects::keep_own_frame_renamed(APP_ID, &[OLD_APP_ID]);
     let args = app::Args { dir, select, service, script, shots };
     let boot = std::cell::RefCell::new(Some(args));
     let application = iced::application(move || app::App::boot(boot.borrow_mut().take().expect("boot once")), app::App::update, app::App::view)

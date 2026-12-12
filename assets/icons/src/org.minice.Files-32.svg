@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<!-- Minice Files hinted for 32 px: the honey tile, the folder's lines on whole pixels. -->
+<defs>
+<linearGradient id="sheen" x1="0.33" y1="0" x2="0.67" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.58" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.30"/><stop offset="0.14" stop-color="#fff" stop-opacity="0.05"/><stop offset="0.86" stop-color="#fff" stop-opacity="0.04"/><stop offset="1" stop-color="#fff" stop-opacity="0.14"/></linearGradient>
+</defs>
+<rect x="2" y="2" width="28" height="28" rx="8" fill="#211f31"/>
+<rect x="2" y="2" width="28" height="28" rx="8" fill="rgb(255,212,59)" fill-opacity="0.26"/>
+<rect x="2" y="2" width="28" height="28" rx="8" fill="url(#sheen)"/>
+<rect x="2.5" y="2.5" width="27" height="27" rx="7.5" fill="none" stroke="url(#rim)" stroke-width="1"/>
+<path d="M11 10.5h3.1l1.5 1.5h5.4a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5v-8a1.5 1.5 0 0 1 1.5-1.5z" fill="none" stroke="#ffe48a" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

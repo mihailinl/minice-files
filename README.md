@@ -57,8 +57,9 @@ cargo build --release          # target/release/minice-files
 ```
 
 `install.sh` puts the program in `~/.local/bin/minice-files`, the launcher in
-`~/.local/share/applications/minice-files.desktop` and the icon in
-`~/.local/share/icons/hicolor/scalable/apps/minice-files.svg`. Nothing outside your home folder, no `sudo`.
+`~/.local/share/applications/org.minice.Files.desktop` and the icon in
+`~/.local/share/icons/hicolor/*/apps/org.minice.Files.{svg,png}` (the app id, the launcher and the icon share one
+name, so the dock and the window list find the icon). Nothing outside your home folder, no `sudo`.
 
 `./install.sh --default` also makes Files your file manager: folders open in it, and other apps' "Show in folder"
 reaches it (a D-Bus service file in `~/.local/share/dbus-1/services`). `./uninstall.sh` removes everything

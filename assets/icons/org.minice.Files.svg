@@ -1,0 +1,12 @@
+<!-- Minice Files: the honey Aurora tile with the folder glyph (Astra Plasma handoff, system-file-manager), the pair of Minice Monitor's silver chip tile. Hinted copies for 16-48 px are in src/. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="sheen" x1="0.33" y1="0" x2="0.67" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.58" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.30"/><stop offset="0.14" stop-color="#fff" stop-opacity="0.05"/><stop offset="0.86" stop-color="#fff" stop-opacity="0.04"/><stop offset="1" stop-color="#fff" stop-opacity="0.14"/></linearGradient>
+</defs>
+<rect x="4" y="4" width="56" height="56" rx="16" fill="#211f31"/>
+<rect x="4" y="4" width="56" height="56" rx="16" fill="rgb(255,212,59)" fill-opacity="0.26"/>
+<rect x="4" y="4" width="56" height="56" rx="16" fill="url(#sheen)"/>
+<rect x="4.5" y="4.5" width="55" height="55" rx="15.5" fill="none" stroke="url(#rim)" stroke-width="1"/>
+<g transform="translate(17 17) scale(1.25)" fill="none" stroke="#ffe176" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5C3 6.6 4.6 5 6.5 5h2.3c.9 0 1.7.4 2.2 1.1l.9 1.1c.5.5 1.2.8 1.9.8h3.7c1.9 0 3.5 1.6 3.5 3.5v5c0 1.9-1.6 3.5-3.5 3.5h-11C4.6 20 3 18.4 3 16.5z"/></g>
+</svg>

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install Minice Files for this user only (nothing outside $HOME, no sudo):
 #   ~/.local/bin/minice-files                                      the program
-#   $XDG_DATA_HOME/applications/minice-files.desktop               the launcher (Exec is the absolute path)
-#   $XDG_DATA_HOME/icons/hicolor/scalable/apps/minice-files.svg   the icon
+#   $XDG_DATA_HOME/applications/org.minice.Files.desktop           the launcher (Exec is the absolute path)
+#   $XDG_DATA_HOME/icons/hicolor/*/apps/org.minice.Files.{svg,png} the icon (scalable + 16..256 px)
 #   $XDG_DATA_HOME/minice-files/uninstall.sh                       removes all of it again, without the repo
 # With --default it also becomes this user's file manager: folders open in it (xdg-mime, the previous choice is kept
 # for uninstall.sh) and other apps' "Show in folder" reaches it (a D-Bus service file for org.freedesktop.FileManager1).
@@ -30,9 +30,16 @@ fi
 [[ -x $target/release/minice-files ]] || { echo "no build at $target/release/minice-files (run without --no-build)" >&2; exit 1; }
 
 install -Dm755 "$target/release/minice-files" "$bin_dir/minice-files"
-install -Dm644 "$here/assets/minice-files.svg" "$data/icons/hicolor/scalable/apps/minice-files.svg"
+# one name for the app id, the launcher and the icon (KWin and the dock go app id -> .desktop -> Icon)
+install -Dm644 "$here/assets/icons/org.minice.Files.svg" "$data/icons/hicolor/scalable/apps/org.minice.Files.svg"
+for png in "$here"/assets/icons/hicolor/*/apps/org.minice.Files.png; do
+  size=$(basename "$(dirname "$(dirname "$png")")")
+  install -Dm644 "$png" "$data/icons/hicolor/$size/apps/org.minice.Files.png"
+done
 mkdir -p "$data/applications"
-sed "s|^Exec=minice-files|Exec=$bin_dir/minice-files|" "$here/minice-files.desktop" >"$data/applications/minice-files.desktop"
+sed "s|^Exec=minice-files|Exec=$bin_dir/minice-files|" "$here/org.minice.Files.desktop" >"$data/applications/org.minice.Files.desktop"
+# the names before 2026-12-11
+rm -f "$data/applications/minice-files.desktop" "$data/icons/hicolor/scalable/apps/minice-files.svg"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$data/applications" || true
 command -v gtk-update-icon-cache >/dev/null && [[ -f $data/icons/hicolor/index.theme ]] && gtk-update-icon-cache -q "$data/icons/hicolor" || true
 mkdir -p "$state"
@@ -43,8 +50,8 @@ if [[ $default == 1 ]]; then
   mkdir -p "$data/dbus-1/services"
   if command -v xdg-mime >/dev/null; then
     prev=$(xdg-mime query default inode/directory 2>/dev/null || true)
-    [[ -n $prev && $prev != minice-files.desktop && ! -f $state/previous-default ]] && echo "$prev" >"$state/previous-default"
-    xdg-mime default minice-files.desktop inode/directory
+    [[ -n $prev && $prev != org.minice.Files.desktop && $prev != minice-files.desktop && ! -f $state/previous-default ]] && echo "$prev" >"$state/previous-default"
+    xdg-mime default org.minice.Files.desktop inode/directory
   fi
   printf '[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s --service\n' "$bin_dir/minice-files" \
     >"$data/dbus-1/services/org.freedesktop.FileManager1.service"
