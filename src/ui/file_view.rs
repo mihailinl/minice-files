@@ -231,7 +231,8 @@ pub enum ThumbLook {
     /// A picture filling the tile (cropped square, the tile's radius).
     Fill(iced::advanced::image::Handle),
     /// An app icon in place of the tile: an app's icon has its own shape, so no glass tile behind it.
-    Icon(minice_glass::titlebar::TileIcon),
+    /// an app's icon; `true`: a full-bleed square raster, rounded like the tiles
+    Icon(minice_glass::titlebar::TileIcon, bool),
 }
 
 pub struct FileView<'a, Message> {
@@ -417,14 +418,21 @@ impl<'a, Message> FileView<'a, Message> {
     }
 }
 
-/// An app icon over the whole tile square (icon themes leave their own margin inside the square).
-fn draw_app_icon(r: &mut R, icon: &minice_glass::titlebar::TileIcon, rect: Rectangle, opacity: f32, clip: Rectangle) {
+/// An app icon over the whole tile square (icon themes leave their own margin inside the square). A full-bleed
+/// square picture (`square`) gets the tile's corners, `radius`; icons with their own shape are drawn as they are.
+fn draw_app_icon(r: &mut R, icon: &minice_glass::titlebar::TileIcon, square: bool, rect: Rectangle, radius: f32, opacity: f32, clip: Rectangle) {
     use iced::advanced::image::Renderer as _;
     use iced::advanced::svg::Renderer as _;
     let at = Rectangle { x: rect.x.round(), y: rect.y.round(), width: rect.width.round(), height: rect.height.round() };
     match icon {
         minice_glass::titlebar::TileIcon::Svg(h) => r.draw_svg(iced::advanced::svg::Svg::new(h.clone()).opacity(opacity), at, clip),
-        minice_glass::titlebar::TileIcon::Image(h) => r.draw_image(iced::advanced::image::Image::new(h.clone()).opacity(opacity), at, clip),
+        minice_glass::titlebar::TileIcon::Image(h) => {
+            let mut img = iced::advanced::image::Image::new(h.clone()).opacity(opacity);
+            if square {
+                img.border_radius = radius.into();
+            }
+            r.draw_image(img, at, clip)
+        }
     }
 }
 
@@ -880,7 +888,7 @@ impl<'a, Message> FileView<'a, Message> {
     fn draw_tile(&self, r: &mut R, idx: u32, rect: Rectangle, radius: f32, glyph_size: f32, alpha: f32, shadow: bool, now: Instant, clip: Rectangle, edges: &mut Vec<(Rectangle, f32, f32)>, glyphs: &mut Vec<(&'static str, Rectangle, f32, Color)>) {
         let thumb = self.thumbs.get(&idx);
         let fade = thumb.map(|t| (now.saturating_duration_since(t.born).as_secs_f32() / THUMB_FADE.as_secs_f32()).clamp(0.0, 1.0)).unwrap_or(0.0);
-        let icon = matches!(thumb.map(|t| &t.look), Some(ThumbLook::Icon(_)));
+        let icon = matches!(thumb.map(|t| &t.look), Some(ThumbLook::Icon(..)));
         let (base, g, ink) = self.look(idx);
         // the tile under an app icon goes away with the fade; under a picture it stays (the picture covers it)
         let tile_a = if icon { alpha * (1.0 - fade) } else { alpha };
@@ -903,7 +911,7 @@ impl<'a, Message> FileView<'a, Message> {
                     r.with_layer(clip, |r| play_badge(r, rect, alpha * fade));
                 }
             }
-            Some(ThumbLook::Icon(icon)) => draw_app_icon(r, icon, rect, alpha * fade, clip),
+            Some(ThumbLook::Icon(icon, square)) => draw_app_icon(r, icon, *square, rect, radius, alpha * fade, clip),
             None => {}
         }
     }

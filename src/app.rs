@@ -842,8 +842,8 @@ impl App {
                             let handle = iced::advanced::image::Handle::from_rgba(w, h, px);
                             self.thumbs.insert(d.key, Thumb { look: ThumbLook::Fill(handle), born: Instant::now() });
                         }
-                        Some(thumbs::Preview::Icon(path)) => {
-                            self.thumbs.insert(d.key, Thumb { look: ThumbLook::Icon(minice_glass::titlebar::TileIcon::from_path(path)), born: Instant::now() });
+                        Some(thumbs::Preview::Icon { path, square }) => {
+                            self.thumbs.insert(d.key, Thumb { look: ThumbLook::Icon(minice_glass::titlebar::TileIcon::from_path(path), square), born: Instant::now() });
                         }
                         None => {
                             self.thumb_none.insert(d.key);

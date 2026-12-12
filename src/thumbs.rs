@@ -257,8 +257,9 @@ impl Source {
 pub enum Preview {
     /// Pixels that fill the tile (cropped to it).
     Picture(Rgba),
-    /// An app icon file (SVG or PNG), drawn as it is, without the tile.
-    Icon(PathBuf),
+    /// An app icon file (SVG or PNG), drawn as it is, without the tile. `square`: a raster opaque to its corners
+    /// (game icons are often full-bleed squares); the view rounds those like the tiles.
+    Icon { path: PathBuf, square: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -277,6 +278,43 @@ pub fn app_icon(desktop_file: &Path) -> Option<PathBuf> {
     static ENV: std::sync::OnceLock<(Option<String>, Vec<PathBuf>)> = std::sync::OnceLock::new();
     let (theme, dirs) = ENV.get_or_init(|| (minice_glass::icons::current_theme(), minice_glass::icons::data_dirs()));
     minice_glass::icons::find_icon(&name, theme.as_deref(), SIZE, dirs)
+}
+
+/// A square raster that fills its square (a game's picture, not an icon with its own shape): opaque at the middle
+/// of each edge and near each corner. Near = 6 % of the side along the diagonal, which is still inside a corner
+/// rounded less than the tiles' ~22 % (such a picture gets the tile's corners and loses nothing) but already outside
+/// a round logo or an icon with big rounded corners. Edges are sampled 1/64 of the side in, so a 1 px rim of a big
+/// export does not count.
+pub fn full_bleed(w: u32, h: u32, rgba: &[u8]) -> bool {
+    if w < 8 || h < 8 || w.abs_diff(h) * 10 > w.max(h) || rgba.len() < (w * h * 4) as usize {
+        return false;
+    }
+    let side = w.min(h);
+    let i = side / 64;
+    let d = (side as f32 * 0.06) as u32;
+    let alpha = |x: u32, y: u32| rgba[((y * w + x) * 4 + 3) as usize];
+    let edges = [(i, h / 2), (w - 1 - i, h / 2), (w / 2, i), (w / 2, h - 1 - i)];
+    let corners = [(d, d), (w - 1 - d, d), (d, h - 1 - d), (w - 1 - d, h - 1 - d)];
+    edges.iter().chain(&corners).all(|&(x, y)| alpha(x, y) >= 240)
+}
+
+/// [`full_bleed`] for an icon file, decoded once per path (SVGs keep their own shape: never).
+fn is_square_icon(path: &Path) -> bool {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")) {
+        return false;
+    }
+    static SEEN: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, bool>>> = std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some(&b) = seen.lock().unwrap().get(path) {
+        return b;
+    }
+    let b = image::open(path).map(|img| {
+        let img = img.to_rgba8();
+        full_bleed(img.width(), img.height(), img.as_raw())
+    });
+    let b = b.unwrap_or(false);
+    seen.lock().unwrap().insert(path.to_path_buf(), b);
+    b
 }
 
 struct Shared {
@@ -332,7 +370,7 @@ impl Pool {
 /// The preview for one request: the shared cache, else made by its source.
 fn preview(cache: &Cache, req: &Req) -> Option<Preview> {
     if req.source == Source::AppIcon {
-        return app_icon(&req.path).map(Preview::Icon);
+        return app_icon(&req.path).map(|path| Preview::Icon { square: is_square_icon(&path), path });
     }
     let uri = uri_for(&req.path);
     if let Some(img) = cache.lookup(&uri, req.mtime) {
@@ -430,6 +468,47 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
 
+    /// A w×h picture, opaque where `inside(x, y)`.
+    fn shape(w: u32, h: u32, inside: impl Fn(f32, f32) -> bool) -> Vec<u8> {
+        let mut v = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                v.extend([200, 100, 50, if inside(x as f32 + 0.5, y as f32 + 0.5) { 255 } else { 0 }]);
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn full_bleed_squares_are_told_from_shaped_icons() {
+        for n in [16u32, 32, 64, 256] {
+            let f = n as f32;
+            assert!(full_bleed(n, n, &shape(n, n, |_, _| true)), "an opaque square, {n} px");
+            // a 1 px transparent rim (some big exports have it) is still a square picture
+            assert!(n < 64 || full_bleed(n, n, &shape(n, n, |x, y| x > 1.0 && y > 1.0 && x < f - 1.0 && y < f - 1.0)), "{n} px with a rim");
+            let circle = |x: f32, y: f32| (x - f / 2.0).powi(2) + (y - f / 2.0).powi(2) <= (f / 2.0).powi(2);
+            let rounded = |rr: f32| {
+                let r = f * rr;
+                move |x: f32, y: f32| {
+                    let (cx, cy) = (x.clamp(r, f - r), y.clamp(r, f - r));
+                    (x - cx).powi(2) + (y - cy).powi(2) <= r * r
+                }
+            };
+            // a round logo (Steam's) and an icon with its own big corners keep their shape
+            assert!(!full_bleed(n, n, &shape(n, n, circle)), "a circle, {n} px");
+            assert!(!full_bleed(n, n, &shape(n, n, rounded(0.30))), "30 % corners, {n} px");
+            // small corners (Jackbox Party Starter's ~8 %) fill the square: they get the tile's corners
+            assert!(full_bleed(n, n, &shape(n, n, rounded(0.08))), "8 % corners, {n} px");
+            // a theme icon drawn inside a margin does not fill its square
+            assert!(!full_bleed(n, n, &shape(n, n, |x, y| x > f * 0.15 && y > f * 0.15 && x < f * 0.85 && y < f * 0.85)), "margins, {n} px");
+        }
+        // one big round corner is enough to keep the icon's shape
+        assert!(!full_bleed(64, 64, &shape(64, 64, |x, y| !(x > 44.0 && y > 44.0 && (x - 44.0).powi(2) + (y - 44.0).powi(2) > 400.0))));
+        // a wide banner is not a square icon; short buffers are refused
+        assert!(!full_bleed(128, 64, &shape(128, 64, |_, _| true)));
+        assert!(!full_bleed(64, 64, &[255; 16]));
+    }
+
     #[test]
     fn source_by_kind_and_extension() {
         use crate::kind::Kind;
@@ -465,7 +544,7 @@ mod tests {
         fs::write(&icon, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
         fs::write(d.join("app.desktop"), format!("[Desktop Entry]\nType=Application\nName=App\nIcon={}\n", icon.display())).unwrap();
         match preview(&cache, &req("app.desktop", Source::AppIcon)) {
-            Some(Preview::Icon(p)) => assert_eq!(p, icon),
+            Some(Preview::Icon { path, square }) => assert_eq!((path, square), (icon, false)),
             p => panic!("{p:?}"),
         }
         fs::write(d.join("noicon.desktop"), "[Desktop Entry]\nName=X\nIcon=/nonexistent/icon.png\n").unwrap();
