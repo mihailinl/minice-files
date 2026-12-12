@@ -37,6 +37,13 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
   `--select FILE`; a FILE as the location selects it. Checked in the session with busctl
   (`docs/screenshots/show-items.png`) and through activation.
 
+- Idle CPU (2026-12-11, owner saw 17-21 % of a core): the folder watcher counted reads (IN_OPEN) as changes, so
+  Files' own type sniffing in the shown folder made it send a change every 150 ms forever, and every message makes
+  iced rebuild and redraw the window. `lister::spawn_watch` now drops access events and unchanged names (`Known`) and
+  sleeps until an event. Session on ~, 2048x1088: 0.6-0.8 % and 32 main-thread wakeups/s -> 0-0.1 %, 0 wakeups
+  (focused or not). Measure: utime+stime of /proc/PID/stat over 10 s; wakeups: `voluntary_ctxt_switches` of the main task.
+- keep_own_frame race (glass): kwinrc's Exclusions is read, extended and written under a flock beside kwinrc.
+
 ## Left, in priority order
 1. FileManager1 ignores the caller's `startup_id` (an XDG activation token): winit cannot activate an existing window
    with a foreign token, so a running Files is raised with `window::gain_focus` only (KWin may just flash it).
