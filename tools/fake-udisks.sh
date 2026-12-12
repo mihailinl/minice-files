@@ -6,10 +6,13 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 dir=$HOME/buildfs/tmp/files-test-udisks
+# builds go to the build filesystem, never into the repo on /home
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$HOME/buildfs/cargo-targets/minice-files} TMPDIR=${TMPDIR:-$HOME/buildfs/tmp}
 case ${1:-} in
   start)
     mkdir -p "$dir"; rm -f "$dir/address"
-    (cd "$here" && MINICE_FAKE_UDISKS_DIR=$dir setsid nohup cargo test -q serve_for_session -- --ignored --exact udisks::fake::tests::serve_for_session >"$dir/log" 2>&1 & echo $! >"$dir/pid")
+    # its own session: the PID written from inside is the group to stop (setsid may fork, so $! would be wrong)
+    (cd "$here" && MINICE_FAKE_UDISKS_DIR=$dir setsid sh -c 'echo $$ >"$0/pid"; exec cargo test -q serve_for_session -- --ignored --exact udisks::fake::tests::serve_for_session' "$dir" </dev/null >"$dir/log" 2>&1 &)
     for _ in $(seq 600); do [[ -s $dir/address ]] && break; sleep 0.5; done
     [[ -s $dir/address ]] || { echo "fake UDisks2 did not start (see $dir/log)" >&2; exit 1; }
     echo "fake UDisks2 at $(cat "$dir/address")" ;;
