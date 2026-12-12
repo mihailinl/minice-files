@@ -1,7 +1,8 @@
 //! The copy toast's progress bar: 6 high, radius 3, `track` behind an accent fill with a sheen moving across it
-//! (1.6 s, ease-in-out; still with reduced motion and while the job is paused). The sheen draws at 30 frames a
-//! second, whatever the display's rate: it is slow and soft, and a 240 Hz screen would otherwise redraw the window
-//! 240 times a second for the whole copy.
+//! (1.6 s, ease-in-out; still with reduced motion and while the job is paused). The sheen moves at the display's own
+//! rate: each frame asks for the next one from its `RedrawRequested` (a redraw without a rebuild of the view), and its
+//! position comes from the time, so it crosses in 1.6 s on any screen. A timer here (it was 30 frames a second) is not
+//! in step with the screen's refreshes: on a 260 Hz screen its frames landed 8 or 9 refreshes apart, which judders.
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::widget::Tree;
@@ -20,17 +21,14 @@ pub struct Bar {
     moving: bool,
 }
 
-/// The sheen's frame interval.
-pub const SHEEN_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
-
 pub fn bar(fraction: f32, fill: Color, track: Color, epoch: Instant, moving: bool) -> Bar {
     Bar { fraction: fraction.clamp(0.0, 1.0), fill, track, epoch, moving }
 }
 
 impl Bar {
-    /// When the next frame is due: never for a paused job or with reduced motion.
-    pub fn next_frame(&self, now: Instant) -> Option<Instant> {
-        (self.moving && !minice_glass::motion::reduced()).then(|| now + SHEEN_FRAME)
+    /// Whether the sheen asks for the next display frame: never for a paused job or with reduced motion.
+    pub fn wants_frames(&self) -> bool {
+        self.moving && !minice_glass::motion::reduced()
     }
 }
 
@@ -49,9 +47,9 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Bar {
         layout::Node::new(Size::new(l.max().width, 6.0))
     }
     fn update(&mut self, _t: &mut Tree, e: &Event, _l: Layout<'_>, _c: Cursor, _r: &iced::Renderer, _cl: &mut dyn Clipboard, shell: &mut Shell<'_, M>, _v: &Rectangle) {
-        if let Event::Window(iced::window::Event::RedrawRequested(now)) = e {
-            if let Some(at) = self.next_frame(*now) {
-                shell.request_redraw_at(at);
+        if let Event::Window(iced::window::Event::RedrawRequested(_)) = e {
+            if self.wants_frames() {
+                shell.request_redraw();
             }
         }
     }
@@ -99,10 +97,10 @@ mod tests {
     }
 
     #[test]
-    fn the_sheen_is_capped_and_stops_when_paused() {
+    fn the_sheen_follows_the_display_and_stops_when_paused() {
         let now = Instant::now();
         let c = Color::WHITE;
-        assert_eq!(bar(0.5, c, c, now, true).next_frame(now), Some(now + SHEEN_FRAME), "30 frames a second, not the display's rate");
-        assert_eq!(bar(0.5, c, c, now, false).next_frame(now), None, "a paused copy asks for no frames");
+        assert!(bar(0.5, c, c, now, true).wants_frames(), "a running copy's sheen asks for every display frame");
+        assert!(!bar(0.5, c, c, now, false).wants_frames(), "a paused copy asks for no frames");
     }
 }

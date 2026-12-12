@@ -1551,11 +1551,11 @@ impl App {
             }));
         }
         if !self.jobs.is_empty() || self.toast.is_some() {
-            subs.push(minice_glass::frame_tick(100).map(|_| Message::Tick));
+            subs.push(minice_glass::timer(100).map(|_| Message::Tick));
         }
         if self.animating(Instant::now()) {
-            // display-rate frames only while something moves
-            subs.push(minice_glass::frame_tick(16).map(|_| Message::Anim));
+            // the display's frames, only while something moves (a 60 a second timer judders on a 260 Hz screen)
+            subs.push(minice_glass::frames().map(|_| Message::Anim));
         }
         if self.chooser.is_some() {
             subs.push(self.chooser_subscription());
