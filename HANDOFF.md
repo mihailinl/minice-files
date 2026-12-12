@@ -3,9 +3,9 @@
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
 Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 116 (+1 ignored: the session's fake
-UDisks2), glass 62, `tools/test-install.sh`, vendored iced_tiny_skia 19 (`cd vendor/iced_tiny_skia && cargo test --features
-image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), `tools/pointer-churn.sh files`
-(session), all green; clippy clean.
+UDisks2), glass 62, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
+image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), winit 3 (`cd vendor/winit && cargo test
+--lib -- wayland`), `tools/pointer-churn.sh files` and glass `tools/output-churn.sh` (sessions), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -105,6 +105,15 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
   - winit 0.30.13 / smithay-clipboard 0.7.3 panicked when a pointer went and came back while the app was busy
     (events for the released pointer arrive with a dead proxy): vendored in glass, both drop such events.
     `tools/pointer-churn.sh files` reproduces it (crashed round 1 before, clean after). Monitor patched too.
+  - Lane 2026-12-11d (glass 9243383): the same dead-proxy pattern fixed for outputs (`MonitorHandle` no longer
+    unwraps `OutputData`; `current_monitor` skips outputs the compositor removed), keyboards (dispatch and repeat
+    timer) and touch (`TouchDataExt::seat`), and smithay-clipboard's keyboard. Unit tests in the vendored winit
+    (`cd ../minice-glass/vendor/winit && cargo test --lib -- wayland`); session smoke test
+    `../minice-glass/tools/output-churn.sh SESSION` (two outputs). Files never asks winit for a monitor today.
+  - Monitor renders with wgpu by default too (its HANDOFF Round 5). Its screenshots showed one tiny-skia divergence,
+    fixed in glass's iced_tiny_skia: a quad's shadow was drawn under the quad itself (visible through a translucent
+    quad) and a blur-0 shadow was NaN; now only outside the quad, as wgpu (`tests/shadow_under_quad.rs`). Files'
+    tiny-skia fallback gets the same.
   - Launchers show their `Name=` in the user's language (glass `desktop_entry`); rename and Properties keep the file
     name; the info panel shows both (`docs/screenshots/launcher-*.png`).
 
@@ -113,8 +122,6 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
   blitting in iced_tiny_skia's compositor: detect a layer whose primitives all moved by one whole-pixel dy since the
   buffer's age, memmove its region, damage only the exposed strip, what changed besides, the corners of quads under it
   that are not plain interior (`interior_rect`) and the footprints of layers above it (the sticky header).
-- winit `output.rs` unwraps `OutputData` the same way (a monitor unplugged while busy may hit it); not reproduced.
-- Monitor still renders with tiny-skia; its glass would now be right with iced's `wgpu` feature (measure first).
 - xdg-toplevel-icon-v1: winit 0.30 does not implement it and owns the xdg_toplevel, so a run from the build dir
   shows the generic icon until install.sh has put the .desktop in place.
 
@@ -124,11 +131,9 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
    agents' git): the `inotify` crate with a mask without OPEN would end it.
 1. FileManager1 ignores the caller's `startup_id` (an XDG activation token): winit cannot activate an existing window
    with a foreign token, so a running Files is raised with `window::gain_focus` only (KWin may just flash it).
-2. minice-monitor should call `minice_glass::kwin_effects::keep_own_frame("org.minice.Monitor")` at start (its
-   window gets the same black outline while KDE Rounded Corners is loaded).
-3. The drag-and-drop end-to-end test went with the minice-comp harness; a vplasma port (vinput.sh drags between two
+2. The drag-and-drop end-to-end test went with the minice-comp harness; a vplasma port (vinput.sh drags between two
    windows) would bring it back.
-4. Not designed (§6), left as is: light palette (Pearl works, untuned), small windows (info panel hides < 940 px,
+3. Not designed (§6), left as is: light palette (Pearl works, untuned), small windows (info panel hides < 940 px,
    min 720×420), Properties = opens the info panel.
 
 ## Differs from the design (on purpose)
