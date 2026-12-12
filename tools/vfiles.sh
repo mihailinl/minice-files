@@ -6,6 +6,8 @@
 # session's own config instead (to watch a palette or button-layout change repaint live). --breeze: stock Plasma's
 # Breeze Dark colours instead of the Minice theme; --layout XIA/M: kwinrc's ButtonsOnLeft / ButtonsOnRight.
 # Env: BIN (default the release build), MINICE_GLASS / MINICE_BUTTONS pass through.
+# Disks: Files never sees the real UDisks2 here (a click would reach the real disks): it gets the fake one that
+# tools/fake-udisks.sh starts, or none (MINICE_FILES_UDISKS_BUS overrides).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 session=${1:?session}; shift
@@ -24,7 +26,9 @@ BIN=${BIN:-${CARGO_TARGET_DIR:-$HOME/buildfs/cargo-targets/minice-files}/release
 VPLASMA=${VPLASMA:-$HOME/dev/minice-desktop/tools/vplasma.sh}
 fx=$HOME/buildfs/tmp/files-test-mockup
 [[ -d $fx/home ]] || "$here/mockup-fixture.sh" "$fx" >/dev/null
-envs=(HOME="$fx/home")
+udisks=${MINICE_FILES_UDISKS_BUS:-}
+[[ -z $udisks && -s $HOME/buildfs/tmp/files-test-udisks/address ]] && udisks=$(cat "$HOME/buildfs/tmp/files-test-udisks/address")
+envs=(HOME="$fx/home" MINICE_FILES_UDISKS_BUS="${udisks:-unix:path=$fx/no-udisks-here}")
 if [[ $live == 0 ]]; then
   sconf=$HOME/buildfs/tmp/minice-vplasma/$session/config
   c=$fx/config; rm -rf "$c"; mkdir -p "$c/minice-desktop" "$c/minice"

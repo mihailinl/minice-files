@@ -17,8 +17,10 @@ mod script;
 mod tabs;
 mod thumbnailers;
 mod thumbs;
+mod udisks;
 mod ui;
 mod view;
+mod volumes;
 
 use iced::{window, Color, Size};
 use std::path::{Path, PathBuf};

@@ -1,9 +1,7 @@
 //! What Files knows about a mounted disk, for its Properties and its menu: the mount's source and filesystem from
 //! `/proc/self/mountinfo`, size from statvfs, label and UUID from `/dev/disk/by-*`, model, connection (NVMe, SATA,
-//! USB, SD card) and SSD/HDD from sysfs. All plain file reads, done on a worker.
-//!
-//! Unmount and Eject go through UDisks2 (`udisksctl`, which asks polkit like the desktop's own device menu does)
-//! behind [`DiskControl`], so tests drive a mock and never touch a real disk.
+//! USB, SD card) and SSD/HDD from sysfs. All plain file reads, done on a worker. Mounting, unmounting, locking and
+//! ejecting are `crate::udisks`.
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -120,58 +118,9 @@ pub fn disk_info(mount: &Path) -> Option<DiskInfo> {
     disk_info_in(&mi, Path::new("/sys"), Path::new("/dev/disk"), mount)
 }
 
-/// Unmounting and powering off, so tests can stand in for UDisks2.
-pub trait DiskControl: Send + Sync {
-    fn unmount(&self, device: &str) -> Result<(), String>;
-    fn power_off(&self, disk: &str) -> Result<(), String>;
-}
-
-/// The real one: `udisksctl` (UDisks2; polkit decides, as for the desktop's own device menu).
-pub struct Udisks;
-
-impl Udisks {
-    fn run(args: &[&str]) -> Result<(), String> {
-        let out = std::process::Command::new("udisksctl").args(args).stdin(std::process::Stdio::null()).output().map_err(|e| format!("udisksctl: {e}"))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        let err = String::from_utf8_lossy(&out.stderr);
-        // "Error unmounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.DeviceBusy: target is busy" -> the tail
-        let msg = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed").rsplit(": ").next().unwrap_or("failed").trim().to_string();
-        Err(msg)
-    }
-}
-
-impl DiskControl for Udisks {
-    fn unmount(&self, device: &str) -> Result<(), String> {
-        Self::run(&["unmount", "--no-user-interaction", "-b", device])
-    }
-    fn power_off(&self, disk: &str) -> Result<(), String> {
-        Self::run(&["power-off", "--no-user-interaction", "-b", disk])
-    }
-}
-
-/// Unmount a removable disk's volume, and for Eject also power its drive off (safe to pull out). Refuses anything
-/// that is not removable: the menu offers these only for removable disks, and this keeps it so.
-pub fn unmount(ctl: &dyn DiskControl, info: &DiskInfo, eject: bool) -> Result<String, String> {
-    if !info.removable || !info.device.starts_with("/dev/") {
-        return Err("Only removable disks can be unmounted here".into());
-    }
-    ctl.unmount(&info.device)?;
-    let name = info.label.clone().unwrap_or_else(|| info.mount.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    if eject {
-        if let Some(disk) = &info.disk {
-            ctl.power_off(disk)?;
-        }
-        return Ok(format!("\u{201C}{name}\u{201D} can be removed"));
-    }
-    Ok(format!("\u{201C}{name}\u{201D} unmounted"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     #[test]
     fn mount_lines() {
@@ -209,39 +158,5 @@ mod tests {
         assert_eq!(whole_disk(&d, "dm-0").as_deref(), Some("sdb"));
         assert_eq!(whole_disk(&d, "nope"), None);
         std::fs::remove_dir_all(d).unwrap();
-    }
-
-    #[derive(Default)]
-    struct Mock {
-        calls: Mutex<Vec<String>>,
-        busy: bool,
-    }
-    impl DiskControl for Mock {
-        fn unmount(&self, device: &str) -> Result<(), String> {
-            self.calls.lock().unwrap().push(format!("unmount {device}"));
-            if self.busy { Err("target is busy".into()) } else { Ok(()) }
-        }
-        fn power_off(&self, disk: &str) -> Result<(), String> {
-            self.calls.lock().unwrap().push(format!("power-off {disk}"));
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn unmount_and_eject_through_the_control() {
-        let stick = DiskInfo { mount: "/run/media/u/STICK".into(), device: "/dev/sdb1".into(), disk: Some("/dev/sdb".into()), removable: true, label: Some("STICK".into()), ..Default::default() };
-        let m = Mock::default();
-        assert_eq!(unmount(&m, &stick, false).unwrap(), "\u{201C}STICK\u{201D} unmounted");
-        assert_eq!(unmount(&m, &stick, true).unwrap(), "\u{201C}STICK\u{201D} can be removed");
-        assert_eq!(*m.calls.lock().unwrap(), ["unmount /dev/sdb1", "unmount /dev/sdb1", "power-off /dev/sdb"]);
-        // busy: the error comes back, nothing is powered off
-        let busy = Mock { busy: true, ..Default::default() };
-        assert_eq!(unmount(&busy, &stick, true), Err("target is busy".into()));
-        assert_eq!(*busy.calls.lock().unwrap(), ["unmount /dev/sdb1"]);
-        // a fixed disk is refused before any call
-        let fixed = DiskInfo { removable: false, ..stick.clone() };
-        let m = Mock::default();
-        assert!(unmount(&m, &fixed, false).is_err());
-        assert!(m.calls.lock().unwrap().is_empty());
     }
 }

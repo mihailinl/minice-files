@@ -54,7 +54,8 @@ const fn danger(glyph: &'static str, label: &'static str, keys: &'static str, ac
 
 /// The lines of a menu. Items: the handoff's menu for a file or a folder. Everything else was not designed and keeps
 /// the same look: empty space (new folder, paste, terminal, view, sort), sidebar rows (open, new tab, terminal, copy
-/// the path, properties; a removable disk adds unmount and eject; the Trash empties), tabs.
+/// the path, properties; a disk that is not a system one adds unmount, lock and eject, one that is not mounted opens or unlocks;
+/// the Trash empties), tabs.
 pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
     use crate::menus::RowKind;
     use MenuAction as A;
@@ -80,6 +81,9 @@ pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
         }
         MenuTarget::Place(p) => {
             let kind = crate::menus::row_kind(p);
+            if p.needs_mount() {
+                return unmounted_disk_menu(p);
+            }
             let mut v = vec![act(glyph::OPEN_WITH, "Open", "", A::Open), act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab)];
             if kind == RowKind::Trash {
                 v.extend([Item::Sep, danger(glyph::TRASH, "Empty Trash", "", A::EmptyTrash)]);
@@ -87,8 +91,15 @@ pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
             }
             v.push(act(glyph::TERMINAL, "Open terminal here", "", A::Terminal));
             v.push(Item::Sep);
-            if kind == (RowKind::Disk { removable: true }) {
-                v.extend([act(glyph::DRIVE, "Unmount", "", A::Unmount), act(glyph::USB, "Eject", "", A::Eject), Item::Sep]);
+            if let Some(vol) = p.volume.as_ref().filter(|_| kind == (RowKind::Disk { removable: true })) {
+                v.push(act(glyph::DRIVE, "Unmount", "", A::Unmount));
+                if vol.crypto.is_some() {
+                    v.push(act(glyph::LOCK, "Lock", "", A::Lock));
+                }
+                if vol.can_eject() {
+                    v.push(act(glyph::EJECT, "Eject", "", A::Eject));
+                }
+                v.push(Item::Sep);
             }
             let copy = if matches!(kind, RowKind::Disk { .. } | RowKind::Network) { "Copy mount path" } else { "Copy path" };
             v.extend([act(glyph::LINK, copy, "", A::CopyPath), act(glyph::INFO, "Properties", "", A::Properties)]);
@@ -104,6 +115,32 @@ pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
             v
         }
     }
+}
+
+/// A disk that is not mounted: Open mounts it (Unlock asks for the passphrase first); Lock a LUKS volume that is
+/// unlocked but not mounted; Eject; Properties.
+fn unmounted_disk_menu(p: &crate::places::Place) -> Vec<Item> {
+    use MenuAction as A;
+    let Some(vol) = &p.volume else { return Vec::new() };
+    let locked = vol.state == crate::udisks::VolState::Locked;
+    let mut v = vec![if locked { act(glyph::UNLOCK, "Unlock\u{2026}", "", A::Open) } else { act(glyph::OPEN_WITH, "Open", "", A::Open) }];
+    if !locked {
+        v.push(act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab));
+    }
+    v.push(Item::Sep);
+    if vol.can_control() {
+        if vol.crypto.is_some() && !locked {
+            v.push(act(glyph::LOCK, "Lock", "", A::Lock));
+        }
+        if vol.can_eject() {
+            v.push(act(glyph::EJECT, "Eject", "", A::Eject));
+        }
+    }
+    if v.last() != Some(&Item::Sep) {
+        v.push(Item::Sep);
+    }
+    v.push(act(glyph::INFO, "Properties", "", A::Properties));
+    v
 }
 
 /// The handoff's menu for a file or a folder.
@@ -289,6 +326,44 @@ fn delete<'a>(app: &'a App, n: usize, first: String) -> Element<'a, Message> {
     dialog(app, tile, title, "It will be gone for good: this cannot be undone.".into(), None, buttons)
 }
 
+/// A locked disk's passphrase: the field (dots, or the text while the eye is on), the error line after a wrong one,
+/// Cancel and Unlock. Enter unlocks, Esc cancels.
+fn unlock<'a>(app: &'a App, d: &'a crate::app::UnlockDialog) -> Element<'a, Message> {
+    use crate::app::UnlockMsg as U;
+    let t = &app.glass.tokens;
+    let tile = titlebar::tile(t, "silver", glyph::LOCK, 52.0, 15.0, 24.0, true).into();
+    let title = format!("Unlock \u{201C}{}\u{201D}", d.volume.name);
+    let what = match (d.volume.model(), d.volume.connection()) {
+        (Some(m), Some(c)) => format!("{m}, {c}"),
+        (Some(m), None) => m,
+        _ => d.volume.device.clone(),
+    };
+    let body = format!("This disk is encrypted. Enter its passphrase to open it.\n{what} \u{b7} {}", human_size(d.volume.size));
+    let (field, ink, accent, muted) = (t.field, t.ink, t.accent, t.muted);
+    let err = d.error.is_some();
+    let ring = if err { t.danger } else { accent };
+    let mut input = text_input("Passphrase", d.pass.expose()).id(crate::volumes::PASS_ID).secure(!d.show).size(14).padding([8, 12]).width(Length::Fill).style(move |_: &Theme, st| text_input::Style {
+        background: Background::Color(field),
+        border: Border { radius: 12.0.into(), width: if matches!(st, text_input::Status::Focused { .. }) || err { 1.5 } else { 0.0 }, color: ring },
+        icon: ink,
+        placeholder: muted,
+        value: ink,
+        selection: Color { a: 0.45, ..accent },
+    });
+    if !d.busy {
+        input = input.on_input(|s| Message::Unlock(U::Input(crate::udisks::Secret::new(s)))).on_submit(Message::Unlock(U::Submit));
+    }
+    let eye = icon_button(if d.show { glyph::EYE_OFF } else { glyph::EYE }, 16.0, 1.6, t.muted, Some(Message::Unlock(U::Show(!d.show))), 34.0, None, t);
+    let mut extra = column![row![input, eye].spacing(6).align_y(Alignment::Center)].spacing(8).width(Length::Fill);
+    if let Some(e) = &d.error {
+        extra = extra.push(label(e.as_str(), 12.0, t.danger_text));
+    }
+    let unlock_label = if d.busy { "Unlocking\u{2026}" } else { "Unlock" };
+    let primary = if d.busy || d.pass.is_empty() { Color { a: t.accent.a * 0.45, ..t.accent } } else { t.accent };
+    let buttons = vec![pill("Cancel".into(), Message::Unlock(U::Cancel), t.field, t.ink, false, true, t), pill(unlock_label.into(), Message::Unlock(U::Submit), primary, t.on_accent, true, true, t)];
+    dialog(app, tile, title, body, Some(extra.into()), buttons)
+}
+
 pub fn view(app: &App, now: Instant) -> Vec<Element<'_, Message>> {
     let t = &app.glass.tokens;
     let mut v: Vec<Element<'_, Message>> = Vec::new();
@@ -349,7 +424,9 @@ pub fn view(app: &App, now: Instant) -> Vec<Element<'_, Message>> {
     if let Some(p) = &app.props {
         v.push(super::properties::view(app, p));
     }
-    if let Some(c) = app.conflicts.front() {
+    if let Some(d) = &app.unlock {
+        v.push(unlock(app, d));
+    } else if let Some(c) = app.conflicts.front() {
         v.push(conflict(app, &c.conflict));
     } else if let Some(p) = &app.confirm_delete {
         v.push(delete(app, p.len(), p.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
@@ -381,12 +458,31 @@ mod tests {
         use crate::places::{Place, PlaceIcon};
         let names = |v: &[Item]| v.iter().filter_map(|i| if let Item::Act { label, .. } = i { Some(*label) } else { None }).collect::<Vec<_>>();
         let cx = MenuCtx { in_trash: false, mode: Mode::Grid, show_hidden: false, sort: SortKey::Size, tabs: 1 };
-        let row = |icon| MenuTarget::Place(Place { name: "x".into(), path: "/x".into(), icon, space: None });
-        let stick = names(&menu_items(&row(PlaceIcon::Removable), &cx));
-        assert_eq!(stick, ["Open", "Open in new tab", "Open terminal here", "Unmount", "Eject", "Copy mount path", "Properties"]);
-        // a fixed disk (the system, /mnt/Storage) is never offered for unmounting
-        let fixed = names(&menu_items(&row(PlaceIcon::Drive), &cx));
-        assert!(!fixed.contains(&"Unmount") && !fixed.contains(&"Eject") && fixed.contains(&"Properties"));
+        let row = |icon| MenuTarget::Place(Place { name: "x".into(), path: "/x".into(), icon, space: None, volume: None });
+        let (mut blocks, drives) = crate::udisks::tests::owner_blocks();
+        let vols = crate::udisks::volumes(&blocks, &drives);
+        let disk = |v: &crate::udisks::Volume| {
+            let path = v.mount_point().map(|p| p.to_path_buf()).unwrap_or_default();
+            MenuTarget::Place(Place { name: v.name.clone(), path, icon: PlaceIcon::Removable, space: None, volume: Some(Box::new(v.clone())) })
+        };
+        let locked = vols.iter().find(|v| v.crypto.is_some()).unwrap();
+        assert_eq!(names(&menu_items(&disk(locked), &cx)), ["Unlock\u{2026}", "Eject", "Properties"]);
+        crate::udisks::tests::unlock_stick(&mut blocks, None);
+        let vols2 = crate::udisks::volumes(&blocks, &drives);
+        let unlocked = vols2.iter().find(|v| v.crypto.is_some()).unwrap();
+        let m = menu_items(&disk(unlocked), &cx);
+        assert_eq!(names(&m), ["Open", "Open in new tab", "Lock", "Eject", "Properties"]);
+        assert!(!m.windows(2).any(|w| w == [Item::Sep, Item::Sep]), "no double rules");
+        let (mut blocks, _) = crate::udisks::tests::owner_blocks();
+        crate::udisks::tests::unlock_stick(&mut blocks, Some("/run/media/u/KEYS"));
+        let vols3 = crate::udisks::volumes(&blocks, &drives);
+        let mounted = vols3.iter().find(|v| v.crypto.is_some()).unwrap();
+        assert_eq!(names(&menu_items(&disk(mounted), &cx)), ["Open", "Open in new tab", "Open terminal here", "Unmount", "Lock", "Eject", "Copy mount path", "Properties"]);
+        // without UDisks, or a system partition (the system, buildfs): never offered for unmounting
+        for t in [row(PlaceIcon::Removable), row(PlaceIcon::Drive), disk(vols.iter().find(|v| v.name == "buildfs").unwrap())] {
+            let fixed = names(&menu_items(&t, &cx));
+            assert!(!fixed.contains(&"Unmount") && !fixed.contains(&"Eject") && !fixed.contains(&"Lock") && fixed.contains(&"Properties"));
+        }
         assert_eq!(names(&menu_items(&row(PlaceIcon::Downloads), &cx))[3], "Copy path");
         let trash = menu_items(&row(PlaceIcon::Trash), &cx);
         assert!(matches!(trash.last(), Some(Item::Act { action: MenuAction::EmptyTrash, danger: true, .. })));

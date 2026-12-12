@@ -1,7 +1,8 @@
 //! Scripted runs for screenshots and measurements (`--script FILE`, one command per line): `cd DIR`, `view list`,
 //! `select NAME...`, `context X Y`, `info`, `tab`, `zoom Z`, `search TEXT`, `rename`, `copyjob DST SRC...`,
 //! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, `context-bg X Y`,
-//! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, ...
+//! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, `place-click NAME`, `pass TEXT`,
+//! `pass-show [off]`, `pass-submit`, ...
 use crate::app::{spawn_io, App, ContextMenu, Drag, MenuTarget, Message};
 use crate::ops::jobs::JobKind;
 use crate::ops::Choice;
@@ -114,6 +115,17 @@ impl App {
                 self.context = Some(ContextMenu { at: point(&arg, 1), target: MenuTarget::Tab(i), opened: Instant::now() });
             }
             // `props`: Properties of the selection; `place-props NAME`: of a sidebar row (a disk)
+            "place-click" => {
+                // a left click on a sidebar row: a disk that is not mounted mounts, a locked one asks its passphrase
+                if let Some(p) = self.place_named(arg.first().copied().unwrap_or("")) {
+                    let m = if p.needs_mount() { Message::OpenVolume(Box::new(p)) } else { Message::Navigate(p.path) };
+                    return Task::batch([self.update(m), next(300)]);
+                }
+            }
+            // the passphrase dialog: type into it, show / hide it, submit (only ever against a fake UDisks2)
+            "pass" => return Task::batch([self.update(Message::Unlock(crate::app::UnlockMsg::Input(crate::udisks::Secret::new(arg.join(" "))))), next(100)]),
+            "pass-show" => return Task::batch([self.update(Message::Unlock(crate::app::UnlockMsg::Show(arg.first() != Some(&"off")))), next(100)]),
+            "pass-submit" => return Task::batch([self.update(Message::Unlock(crate::app::UnlockMsg::Submit)), next(600)]),
             "props" => return Task::batch([self.menu_action(crate::app::MenuAction::Properties), next(300)]),
             "place-props" => {
                 if let Some(p) = self.place_named(arg.first().copied().unwrap_or("")) {

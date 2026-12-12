@@ -42,6 +42,14 @@ pub enum Message {
     Job(Arc<JobEvent>),
     Thumb(Arc<thumbs::Done>),
     Places(Arc<(Vec<Place>, Vec<Place>)>),
+    /// UDisks' disks, now and after every change (`crate::udisks::bus::watch`)
+    Volumes(Arc<Vec<crate::udisks::Volume>>),
+    /// a click on a disk that is not mounted: mount it, or ask for its passphrase first
+    OpenVolume(Box<Place>),
+    /// the passphrase dialog
+    Unlock(UnlockMsg),
+    /// a disk was mounted (unlocked first when it was locked): its mount point
+    VolumeOpened(Result<PathBuf, crate::udisks::BusError>),
     Info(Arc<Info>),
     View(ViewEvent),
     Navigate(PathBuf),
@@ -123,7 +131,28 @@ pub enum MenuAction {
     CloseTab,
     CloseOtherTabs,
     Unmount,
+    /// unmount, then lock the LUKS container
+    Lock,
     Eject,
+}
+
+/// The passphrase dialog's input.
+#[derive(Debug, Clone)]
+pub enum UnlockMsg {
+    Input(crate::udisks::Secret),
+    Show(bool),
+    Submit,
+    Cancel,
+}
+
+/// The passphrase dialog of a locked disk. The passphrase is zeroed when the dialog closes.
+pub struct UnlockDialog {
+    pub volume: crate::udisks::Volume,
+    pub pass: crate::udisks::Secret,
+    pub show: bool,
+    pub error: Option<String>,
+    /// unlocking and mounting
+    pub busy: bool,
 }
 
 /// What a context menu is about.
@@ -183,7 +212,15 @@ pub struct App {
     pub show_hidden: bool,
     pub search: String,
     pub places: Vec<Place>,
+    /// the Devices rows: `mounted` with `volumes` merged in (`places::merge_devices`)
     pub devices: Vec<Place>,
+    /// mountinfo's disks
+    pub(crate) mounted: Vec<Place>,
+    /// UDisks' disks
+    pub(crate) volumes: Vec<crate::udisks::Volume>,
+    /// UDisks2, once connected (`crate::volumes`)
+    pub(crate) disk_bus: Arc<std::sync::OnceLock<Arc<dyn crate::udisks::DiskBus>>>,
+    pub unlock: Option<UnlockDialog>,
     pub network: Vec<Place>,
     pub trash: Trash,
     pub trash_place: Place,
@@ -301,6 +338,10 @@ impl App {
             search: String::new(),
             places: Vec::new(),
             devices: Vec::new(),
+            mounted: Vec::new(),
+            volumes: Vec::new(),
+            disk_bus: Arc::new(std::sync::OnceLock::new()),
+            unlock: None,
             network: Vec::new(),
             trash_place: places::trash_place(&Trash::from_env().home),
             trash: Trash::from_env(),
@@ -345,6 +386,7 @@ impl App {
             favorites_by_path: HashMap::new(),
         };
         app.spawn_places();
+        app.spawn_disks();
         app.open_dir(args.dir, false);
         app.pending_select = args.select.into_iter().map(|n| (n, false)).collect();
         crate::filemanager1::serve(app.tx.clone());
@@ -358,15 +400,23 @@ impl App {
         (app, Task::batch(tasks))
     }
 
+    /// Places and mounted disks, read on a worker.
+    fn read_places() -> (Vec<Place>, Vec<Place>) {
+        let home = ops::trash::home_dir();
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+        (places::favorites(&home, &config), places::locations())
+    }
+
+    /// Read the places again now (free space after a job), besides the mount watcher's own reads.
+    pub(crate) fn refresh_places(&self) {
+        spawn_io(&self.tx, Self::read_places, |p| Message::Places(Arc::new(p)));
+    }
+
     fn spawn_places(&self) {
         let tx = self.tx.clone();
         let _ = std::thread::Builder::new().name("places".into()).spawn(move || {
-            let home = ops::trash::home_dir();
-            let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
             loop {
-                let favs = places::favorites(&home, &config);
-                let locs = places::locations();
-                if tx.unbounded_send(Message::Places(Arc::new((favs, locs)))).is_err() {
+                if tx.unbounded_send(Message::Places(Arc::new(Self::read_places()))).is_err() {
                     return;
                 }
                 // mountinfo signals mount changes with POLLPRI
@@ -675,7 +725,7 @@ impl App {
         if p.y >= trash_y && p.y < trash_y + 32.0 {
             return Some(self.trash_place.path.clone());
         }
-        self.sidebar_rows().into_iter().find(|(y, h, _)| p.y >= *y && p.y < *y + *h).map(|(_, _, pl)| pl.path.clone())
+        self.sidebar_rows().into_iter().find(|(y, h, _)| p.y >= *y && p.y < *y + *h).map(|(_, _, pl)| pl.path.clone()).filter(|p| !p.as_os_str().is_empty())
     }
 
     /// Where a drop at `p` lands: a folder in the view, a sidebar place, or the shown folder.
@@ -766,6 +816,8 @@ impl App {
                         if let Some(s) = report.summary() {
                             self.toast(s);
                         }
+                        // the disks' meters follow what the job wrote or freed
+                        self.refresh_places();
                         if report.undo.is_some() {
                             self.undo = report.undo.clone();
                         }
@@ -803,10 +855,15 @@ impl App {
                 let (f, l) = Arc::try_unwrap(p).unwrap_or_else(|a| (*a).clone());
                 self.favorites_by_path = f.iter().filter_map(|p| crate::ui::tiles::special_of(p.icon).map(|s| (p.path.clone(), s))).collect();
                 self.places = f;
-                self.devices = l.iter().filter(|p| p.icon != PlaceIcon::Network).cloned().collect();
+                self.mounted = l.iter().filter(|p| p.icon != PlaceIcon::Network).cloned().collect();
+                self.devices = places::merge_devices(&self.mounted, &self.volumes);
                 self.network = l.into_iter().filter(|p| p.icon == PlaceIcon::Network).collect();
                 self.recompute_specials(0);
             }
+            Message::Volumes(v) => self.set_volumes(Arc::try_unwrap(v).unwrap_or_else(|a| (*a).clone())),
+            Message::OpenVolume(p) => return self.open_volume(*p),
+            Message::Unlock(m) => return self.on_unlock(m),
+            Message::VolumeOpened(r) => return self.volume_opened(r),
             Message::Info(i) => {
                 if self.info_for.as_ref() == Some(&i.path) {
                     self.info = Some(i);
@@ -1415,7 +1472,7 @@ impl App {
             MenuAction::EmptyTrash => self.ask_empty_trash(),
             MenuAction::NewTab => return self.update(Message::NewTab),
             // tab and disk actions come with their target (menu_action_on)
-            MenuAction::CloseTab | MenuAction::CloseOtherTabs | MenuAction::Unmount | MenuAction::Eject => {}
+            MenuAction::CloseTab | MenuAction::CloseOtherTabs | MenuAction::Unmount | MenuAction::Lock | MenuAction::Eject => {}
         }
         Task::none()
     }

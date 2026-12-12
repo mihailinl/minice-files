@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
     Place,
-    /// a mounted disk; `removable` ones can be unmounted and ejected
+    /// a disk; `removable`: not a system disk, so it can be unmounted, locked and ejected (UDisks knows it)
     Disk { removable: bool },
     Network,
     Trash,
@@ -21,8 +21,7 @@ pub fn row_kind(p: &Place) -> RowKind {
     match p.icon {
         PlaceIcon::Trash => RowKind::Trash,
         PlaceIcon::Network => RowKind::Network,
-        PlaceIcon::Root | PlaceIcon::Drive => RowKind::Disk { removable: false },
-        PlaceIcon::Removable => RowKind::Disk { removable: true },
+        PlaceIcon::Root | PlaceIcon::Drive | PlaceIcon::Removable => RowKind::Disk { removable: p.volume.as_ref().is_some_and(|v| v.can_control()) },
         _ => RowKind::Place,
     }
 }
@@ -39,6 +38,9 @@ impl App {
 
     fn place_action(&mut self, a: MenuAction, p: Place) -> Task<Message> {
         let kind = row_kind(&p);
+        if p.needs_mount() && matches!(a, MenuAction::Open | MenuAction::OpenInNewTab) {
+            return self.update(Message::OpenVolume(Box::new(p)));
+        }
         match a {
             MenuAction::Open => return self.update(Message::Navigate(p.path)),
             MenuAction::OpenInNewTab => {
@@ -52,29 +54,13 @@ impl App {
             MenuAction::CopyPath => return iced::clipboard::write(p.path.to_string_lossy().into_owned()),
             MenuAction::Properties => {
                 let target = match kind {
-                    RowKind::Disk { .. } | RowKind::Network => Target::Disk { mount: p.path, name: p.name },
+                    RowKind::Disk { .. } | RowKind::Network => Target::Disk { mount: p.path, name: p.name, volume: p.volume },
                     _ => Target::Paths(vec![p.path]),
                 };
                 self.open_properties(target);
             }
             MenuAction::EmptyTrash => self.ask_empty_trash(),
-            MenuAction::Unmount | MenuAction::Eject if kind == (RowKind::Disk { removable: true }) => {
-                let eject = a == MenuAction::Eject;
-                let mount = p.path;
-                if self.listing.dir.starts_with(&mount) {
-                    // leave the disk first: an open folder keeps it busy
-                    let home = crate::ops::trash::home_dir();
-                    self.open_dir(home, true);
-                }
-                spawn_io(
-                    &self.tx,
-                    move || {
-                        let info = crate::devices::disk_info(&mount).ok_or_else(|| "Not mounted any more".to_string())?;
-                        crate::devices::unmount(&crate::devices::Udisks, &info, eject)
-                    },
-                    |r| Message::Toast(r.unwrap_or_else(|e| format!("Could not unmount: {e}"))),
-                );
-            }
+            MenuAction::Unmount | MenuAction::Lock | MenuAction::Eject if kind == (RowKind::Disk { removable: true }) => self.disk_action(a, &p),
             _ => {}
         }
         Task::none()
@@ -108,10 +94,14 @@ impl App {
         let _ = std::thread::Builder::new().name("props".into()).spawn(move || {
             let send = |p: properties::Props| tx.unbounded_send(Message::Props(Arc::new(p), gen)).is_ok();
             match target {
-                Target::Disk { mount, name } => {
-                    if let Some(info) = crate::devices::disk_info(&mount) {
-                        send(properties::disk_props(&info, &name));
-                    }
+                Target::Disk { mount, name, volume } => {
+                    // a mounted disk: what the kernel says about it; one that is not mounted (or locked): UDisks' facts
+                    let info = (!mount.as_os_str().is_empty()).then(|| crate::devices::disk_info(&mount)).flatten();
+                    match (info, volume) {
+                        (Some(info), v) => send(properties::disk_props(&info, &name, v.as_deref())),
+                        (None, Some(v)) => send(properties::volume_props(&v, &name)),
+                        (None, None) => true,
+                    };
                 }
                 Target::Paths(paths) => {
                     let first = properties::path_props(&paths, &home, None);
@@ -145,10 +135,17 @@ mod tests {
 
     #[test]
     fn rows_by_icon() {
-        let p = |icon| Place { name: "x".into(), path: "/x".into(), icon, space: None };
+        let p = |icon| Place { name: "x".into(), path: "/x".into(), icon, space: None, volume: None };
         assert_eq!(row_kind(&p(PlaceIcon::Downloads)), RowKind::Place);
         assert_eq!(row_kind(&p(PlaceIcon::Root)), RowKind::Disk { removable: false });
-        assert_eq!(row_kind(&p(PlaceIcon::Removable)), RowKind::Disk { removable: true });
+        // without UDisks' word a disk is not offered for unmounting
+        assert_eq!(row_kind(&p(PlaceIcon::Removable)), RowKind::Disk { removable: false });
+        let (blocks, drives) = crate::udisks::tests::owner_blocks();
+        let vols = crate::udisks::volumes(&blocks, &drives);
+        let stick = Place { volume: vols.iter().find(|v| !v.system).cloned().map(Box::new), ..p(PlaceIcon::Removable) };
+        assert_eq!(row_kind(&stick), RowKind::Disk { removable: true });
+        let buildfs = Place { volume: vols.iter().find(|v| v.name == "buildfs").cloned().map(Box::new), ..p(PlaceIcon::Drive) };
+        assert_eq!(row_kind(&buildfs), RowKind::Disk { removable: false }, "system partitions are never unmounted from here");
         assert_eq!(row_kind(&p(PlaceIcon::Network)), RowKind::Network);
         assert_eq!(row_kind(&p(PlaceIcon::Trash)), RowKind::Trash);
     }

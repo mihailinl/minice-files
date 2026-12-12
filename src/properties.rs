@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
-    /// A mounted disk (its mount point) as the sidebar shows it, with its sidebar name.
-    Disk { mount: PathBuf, name: String },
+    /// A disk as the sidebar shows it: its mount point (empty when it is not mounted), its sidebar name, and UDisks'
+    /// volume when UDisks knows it.
+    Disk { mount: PathBuf, name: String, volume: Option<Box<crate::udisks::Volume>> },
     Paths(Vec<PathBuf>),
 }
 
@@ -50,7 +51,7 @@ pub fn usage_line(used: u64, total: u64) -> String {
     format!("{} used \u{b7} {} free \u{b7} {} total", human_size(used), human_size(total.saturating_sub(used)), human_size(total))
 }
 
-pub fn disk_props(info: &DiskInfo, name: &str) -> Props {
+pub fn disk_props(info: &DiskInfo, name: &str, vol: Option<&crate::udisks::Volume>) -> Props {
     let used = info.total.saturating_sub(info.free);
     let mut facts = Vec::new();
     if info.total > 0 {
@@ -75,22 +76,66 @@ pub fn disk_props(info: &DiskInfo, name: &str) -> Props {
         facts.push(fact("Connection", c));
     }
     facts.push(fact("Access", if info.read_only { "Read only" } else { "Read and write" }));
+    if let Some(e) = vol.and_then(|v| v.encryption_line()) {
+        facts.push(fact("Encryption", e));
+    }
     if let Some(l) = &info.label {
         facts.push(fact("Label", l.clone()));
     }
     if let Some(u) = &info.uuid {
         facts.push(mono("UUID", u.clone()));
     }
-    let subtitle = match (info.removable, info.connection) {
+    let subtitle = match (info.removable || vol.is_some_and(|v| v.removable), info.connection) {
         (true, _) => "Removable disk".to_string(),
         (false, Some("Network")) => "Network disk".to_string(),
         _ => "Disk".to_string(),
     };
     Props {
-        target: Target::Disk { mount: info.mount.clone(), name: name.to_string() },
+        target: Target::Disk { mount: info.mount.clone(), name: name.to_string(), volume: vol.cloned().map(Box::new) },
         title: name.to_string(),
         subtitle,
         usage: (info.total > 0).then_some((used, info.total)),
+        facts,
+        counting: false,
+        kind: crate::kind::Kind::Disk,
+        is_dir: true,
+    }
+}
+
+/// A disk the kernel's mount table does not show (not mounted, locked, or mounted where mountinfo is not read):
+/// what UDisks knows, without usage.
+pub fn volume_props(v: &crate::udisks::Volume, name: &str) -> Props {
+    let mut facts = Vec::new();
+    if let Some(e) = v.encryption_line() {
+        facts.push(fact("Encryption", e));
+    }
+    if v.state != crate::udisks::VolState::Locked {
+        facts.push(fact("Filesystem", v.fstype.clone()));
+    }
+    facts.push(fact("Capacity", human_size(v.size)));
+    match &v.state {
+        crate::udisks::VolState::Mounted(m) => facts.push(mono("Mount point", m.to_string_lossy())),
+        crate::udisks::VolState::Locked => facts.push(fact("Mount point", "Not mounted (locked)")),
+        crate::udisks::VolState::Unmounted => facts.push(fact("Mount point", "Not mounted")),
+    }
+    facts.push(mono("Device", v.device.clone()));
+    if let Some(m) = v.model() {
+        facts.push(fact("Model", m));
+    }
+    if let Some(c) = v.connection() {
+        facts.push(fact("Connection", c));
+    }
+    if !v.label.is_empty() {
+        facts.push(fact("Label", v.label.clone()));
+    }
+    if !v.uuid.is_empty() {
+        facts.push(mono("UUID", v.uuid.clone()));
+    }
+    Props {
+        target: Target::Disk { mount: PathBuf::new(), name: name.to_string(), volume: Some(Box::new(v.clone())) },
+        title: name.to_string(),
+        subtitle: if v.removable { "Removable disk".into() } else { "Disk".into() },
+        usage: None,
         facts,
         counting: false,
         kind: crate::kind::Kind::Disk,
@@ -171,7 +216,7 @@ pub fn group_digits(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -268,14 +313,33 @@ mod tests {
             total: 16_000_000_000,
             ..Default::default()
         };
-        let p = disk_props(&info, "STICK");
+        let p = disk_props(&info, "STICK", None);
         assert_eq!(p.subtitle, "Removable disk");
+        assert!(!p.facts.iter().any(|f| f.label == "Encryption"));
         assert_eq!(p.usage, Some((10_000_000_000, 16_000_000_000)));
         let get = |l: &str| p.facts.iter().find(|f| f.label == l).map(|f| f.value.clone());
         assert_eq!(get("Used").as_deref(), Some("10 GB (63 %)"));
         assert_eq!(get("Connection").as_deref(), Some("USB \u{b7} SSD"));
         assert_eq!(get("Access").as_deref(), Some("Read and write"));
         assert!(p.facts.iter().find(|f| f.label == "Device").unwrap().mono);
+    }
+
+    #[test]
+    fn encrypted_disks_say_so() {
+        let (mut blocks, drives) = crate::udisks::tests::owner_blocks();
+        let locked = crate::udisks::volumes(&blocks, &drives).pop().unwrap();
+        let p = volume_props(&locked, &locked.name);
+        let get = |p: &Props, l: &str| p.facts.iter().find(|f| f.label == l).map(|f| f.value.clone());
+        assert_eq!(get(&p, "Encryption").as_deref(), Some("Encrypted (LUKS2), locked"));
+        assert_eq!(get(&p, "Mount point").as_deref(), Some("Not mounted (locked)"));
+        assert_eq!(get(&p, "Model").as_deref(), Some("SanDisk Ultra Trek"));
+        assert_eq!((p.subtitle.as_str(), p.usage), ("Removable disk", None));
+        crate::udisks::tests::unlock_stick(&mut blocks, Some("/run/media/u/KEYS"));
+        let open = crate::udisks::volumes(&blocks, &drives).into_iter().find(|v| v.crypto.is_some()).unwrap();
+        let info = DiskInfo { mount: "/run/media/u/KEYS".into(), device: "/dev/dm-0".into(), fstype: "ext4".into(), total: 10, free: 5, ..Default::default() };
+        let p = disk_props(&info, "KEYS", Some(&open));
+        assert_eq!(get(&p, "Encryption").as_deref(), Some("Encrypted (LUKS2), unlocked"));
+        assert_eq!(p.subtitle, "Removable disk", "the volume knows the stick is removable though dm-0 does not");
     }
 
     #[test]

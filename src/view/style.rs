@@ -87,3 +87,15 @@ pub fn floating(t: &Tokens, radius: f32) -> container::Style {
         snap: true,
     }
 }
+
+/// A disk's usage meter: the accent, or the danger red once it is nearly full (`places::nearly_full`; on a KDE colour
+/// scheme the scheme's own negative colour).
+pub fn meter_fill(t: &Tokens, nearly_full: bool) -> Color {
+    if !nearly_full {
+        t.accent
+    } else if t.source == minice_glass::tokens::Source::Kde {
+        t.danger_text
+    } else {
+        t.danger
+    }
+}

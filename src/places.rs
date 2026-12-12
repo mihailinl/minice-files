@@ -27,6 +27,15 @@ pub struct Place {
     pub icon: PlaceIcon,
     /// (free, total) bytes for volumes.
     pub space: Option<(u64, u64)>,
+    /// the disk behind a Devices row, as UDisks sees it (not mounted, locked, encrypted, ejectable)
+    pub volume: Option<Box<crate::udisks::Volume>>,
+}
+
+impl Place {
+    /// A Devices row whose disk is not mounted (a click mounts or unlocks it).
+    pub fn needs_mount(&self) -> bool {
+        self.volume.as_ref().is_some_and(|v| v.mount_point().is_none())
+    }
 }
 
 /// Parse `user-dirs.dirs` lines like `XDG_DOCUMENTS_DIR="$HOME/Documents"`.
@@ -51,7 +60,7 @@ pub fn parse_user_dirs(s: &str, home: &Path) -> Vec<(String, PathBuf)> {
 pub fn favorites(home: &Path, config: &Path) -> Vec<Place> {
     let parsed = std::fs::read_to_string(config.join("user-dirs.dirs")).map(|s| parse_user_dirs(&s, home)).unwrap_or_default();
     let get = |key: &str, default: &str| parsed.iter().find(|(k, _)| k == key).map(|(_, p)| p.clone()).unwrap_or_else(|| home.join(default));
-    let mut v = vec![Place { name: "Home".into(), path: home.to_path_buf(), icon: PlaceIcon::Home, space: None }];
+    let mut v = vec![Place { name: "Home".into(), path: home.to_path_buf(), icon: PlaceIcon::Home, space: None, volume: None }];
     for (key, def, name, icon) in [
         ("DESKTOP", "Desktop", "Desktop", PlaceIcon::Desktop),
         ("DOCUMENTS", "Documents", "Documents", PlaceIcon::Documents),
@@ -62,12 +71,12 @@ pub fn favorites(home: &Path, config: &Path) -> Vec<Place> {
     ] {
         let p = get(key, def);
         if p.is_dir() {
-            v.push(Place { name: name.into(), path: p, icon, space: None });
+            v.push(Place { name: name.into(), path: p, icon, space: None, volume: None });
         }
     }
     let projects = home.join("Projects");
     if projects.is_dir() {
-        v.push(Place { name: "Projects".into(), path: projects, icon: PlaceIcon::Projects, space: None });
+        v.push(Place { name: "Projects".into(), path: projects, icon: PlaceIcon::Projects, space: None, volume: None });
     }
     v
 }
@@ -94,11 +103,33 @@ pub fn is_network_fs(fstype: &str) -> bool {
     matches!(fstype, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "fuse.sshfs" | "sshfs" | "fuse.rclone" | "9p" | "afs" | "ceph" | "fuse.gvfsd-fuse" | "davfs" | "fuse.davfs2")
 }
 
-/// Mount points shown under Devices and Network: `/` plus user-facing mounts under /run/media, /media and /mnt
-/// (with real filesystems; no bind duplicates of the same source): (mount point, name, fstype).
-pub fn parse_mounts(mountinfo: &str) -> Vec<(PathBuf, String, String)> {
-    let mut v: Vec<(PathBuf, String, String)> = Vec::new();
+/// A mount the sidebar shows (Devices or Network).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mount {
+    pub path: PathBuf,
+    /// "System" for `/`, else the mount point's folder name (replaced by the filesystem label when there is one)
+    pub name: String,
+    pub fstype: String,
+    /// `/dev/sda1`, `server:/export`
+    pub source: String,
+}
+
+/// Mount points that are the system's own, not a disk: the ESP and anything under the kernel's and services' trees.
+fn system_mount_point(mp: &str) -> bool {
+    matches!(mp, "/boot" | "/efi" | "/boot/efi")
+        || ["/proc", "/sys", "/dev", "/snap", "/var/lib/snapd", "/var/lib/docker", "/var/lib/containers"].iter().any(|p| mp == *p || mp.starts_with(&format!("{p}/")))
+        || (mp.starts_with("/run/") && !mp.starts_with("/run/media/"))
+}
+
+/// Disks and network mounts the way Dolphin shows them (Devices, Network), in mountinfo order:
+/// - every real filesystem partition (a `/dev/...` source), wherever it is mounted, once: `/` is "System", and the root
+///   device's other mounts (btrfs subvolumes such as /home, /var/log, /srv, /root, /swap; binds) belong to it;
+/// - not the ESP (/boot, /efi), loop, zram, swap, squashfs or snap mounts, nor a bind of a folder of another disk;
+/// - network filesystems (and other non-device sources) mounted under /mnt, /media or /run/media.
+pub fn parse_mounts(mountinfo: &str) -> Vec<Mount> {
+    let mut v: Vec<Mount> = Vec::new();
     let mut seen_src = std::collections::HashSet::new();
+    let mut root_src: Option<String> = None;
     for line in mountinfo.lines() {
         let f: Vec<&str> = line.split(' ').collect();
         let Some(sep) = f.iter().position(|x| *x == "-") else { continue };
@@ -109,21 +140,58 @@ pub fn parse_mounts(mountinfo: &str) -> Vec<(PathBuf, String, String)> {
         let mp = unescape(f[4]);
         let fstype = f[sep + 1];
         let src = unescape(f[sep + 2]);
-        let user_facing = mp == "/" || mp.starts_with("/run/media/") || mp.starts_with("/media/") || mp.starts_with("/mnt/") || mp == "/mnt";
-        if !user_facing || matches!(fstype, "tmpfs" | "devtmpfs" | "proc" | "sysfs" | "overlay" | "squashfs" | "autofs" | "cgroup2" | "ramfs") {
-            continue;
+        if mp == "/" {
+            root_src = Some(src.clone());
         }
-        // btrfs subvolume mounts of the same device under /mnt are still separate places; skip exact
-        // duplicates of (source, root)
+        let user_facing = mp.starts_with("/run/media/") || mp.starts_with("/media/") || mp.starts_with("/mnt/") || mp == "/mnt";
+        let dev = src.strip_prefix("/dev/").unwrap_or("");
+        if is_network_fs(fstype) || dev.is_empty() {
+            // network mounts and other sources (FUSE pools and the like) only where people mount disks
+            if !user_facing || matches!(fstype, "tmpfs" | "devtmpfs" | "proc" | "sysfs" | "overlay" | "squashfs" | "autofs" | "cgroup2" | "ramfs") {
+                continue;
+            }
+        } else {
+            if ["loop", "zram", "ram"].iter().any(|p| dev.starts_with(p)) || matches!(fstype, "squashfs" | "swap" | "erofs") {
+                continue;
+            }
+            if mp != "/" && (system_mount_point(&mp) || root_src.as_deref() == Some(src.as_str())) {
+                continue;
+            }
+            // a bind of a folder inside another disk (btrfs subvolumes have their own roots and stay)
+            if root != "/" && fstype != "btrfs" {
+                continue;
+            }
+        }
         if !seen_src.insert((src.clone(), root.to_string())) && mp != "/" {
             continue;
         }
         let name = if mp == "/" { "System".to_string() } else { Path::new(&mp).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mp.clone()) };
-        if !v.iter().any(|(p, _, _)| p == Path::new(&mp)) {
-            v.push((PathBuf::from(mp), name, fstype.to_string()));
+        if !v.iter().any(|m| m.path == Path::new(&mp)) {
+            v.push(Mount { path: PathBuf::from(mp), name, fstype: fstype.to_string(), source: src });
         }
     }
     v
+}
+
+/// Filesystem labels by device name (`sda1` -> `data`) from a `/dev/disk/by-label`-style folder of links.
+pub fn labels_in(dir: &Path) -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if let Some(dev) = std::fs::read_link(e.path()).ok().and_then(|t| t.file_name().map(|n| n.to_string_lossy().into_owned())) {
+            // udev escapes spaces and slashes as \x20 / \x2f
+            m.insert(dev, e.file_name().to_string_lossy().replace("\\x20", " ").replace("\\x2f", "/"));
+        }
+    }
+    m
+}
+
+/// A disk's sidebar name is its filesystem label (`/` stays "System"); `dev_name` resolves `/dev/mapper/x` to `dm-N`.
+pub fn label_mounts(mounts: &mut [Mount], labels: &std::collections::HashMap<String, String>, dev_name: impl Fn(&str) -> String) {
+    for m in mounts.iter_mut().filter(|m| m.path != Path::new("/")) {
+        if let Some(l) = m.source.strip_prefix("/dev/").and_then(|_| labels.get(&dev_name(&m.source))) {
+            m.name = l.clone();
+        }
+    }
 }
 
 pub fn space(p: &Path) -> Option<(u64, u64)> {
@@ -139,9 +207,12 @@ pub fn space(p: &Path) -> Option<(u64, u64)> {
 
 pub fn locations() -> Vec<Place> {
     let mi = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    parse_mounts(&mi)
+    let mut mounts = parse_mounts(&mi);
+    let dev_name = |src: &str| std::fs::canonicalize(src).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| src.trim_start_matches("/dev/").to_string());
+    label_mounts(&mut mounts, &labels_in(Path::new("/dev/disk/by-label")), dev_name);
+    mounts
         .into_iter()
-        .map(|(path, name, fstype)| {
+        .map(|Mount { path, name, fstype, .. }| {
             let icon = if path == Path::new("/") {
                 PlaceIcon::Root
             } else if is_network_fs(&fstype) {
@@ -153,14 +224,46 @@ pub fn locations() -> Vec<Place> {
             };
             // statvfs on a dead network mount can hang this worker for minutes: no free space for those
             let space = if icon == PlaceIcon::Network { None } else { space(&path) };
-            Place { name, path, icon, space }
+            Place { name, path, icon, space, volume: None }
         })
         .filter(|p| p.icon == PlaceIcon::Network || p.space.map(|(_, t)| t > 0).unwrap_or(false))
         .collect()
 }
 
+/// The Devices rows: mountinfo's disks with their UDisks volume attached (by mount point), then the volumes it does
+/// not show (removable drives that are not mounted, locked LUKS containers). System partitions only ever come from
+/// mountinfo. An unmounted volume's row has an empty path: a click mounts (or unlocks) it first.
+pub fn merge_devices(mounted: &[Place], vols: &[crate::udisks::Volume]) -> Vec<Place> {
+    let mut used = vec![false; vols.len()];
+    let mut out: Vec<Place> = mounted
+        .iter()
+        .map(|p| {
+            let mut p = p.clone();
+            if let Some(i) = vols.iter().position(|v| v.mount_point() == Some(p.path.as_path())) {
+                used[i] = true;
+                let v = &vols[i];
+                if v.removable && p.icon == PlaceIcon::Drive {
+                    p.icon = PlaceIcon::Removable;
+                }
+                p.volume = Some(Box::new(v.clone()));
+            }
+            p
+        })
+        .collect();
+    for (v, _) in vols.iter().zip(&used).filter(|(v, used)| !**used && !v.system) {
+        let path = v.mount_point().map(Path::to_path_buf).unwrap_or_default();
+        out.push(Place { name: v.name.clone(), path, icon: if v.removable { PlaceIcon::Removable } else { PlaceIcon::Drive }, space: None, volume: Some(Box::new(v.clone())) });
+    }
+    out
+}
+
+/// A nearly full disk: 90 % used or more (its meter turns the danger colour). An empty or unknown size never is.
+pub fn nearly_full(used: u64, total: u64) -> bool {
+    total > 0 && used as u128 * 10 >= total as u128 * 9
+}
+
 pub fn trash_place(trash_home: &Path) -> Place {
-    Place { name: "Trash".into(), path: trash_home.join("files"), icon: PlaceIcon::Trash, space: None }
+    Place { name: "Trash".into(), path: trash_home.join("files"), icon: PlaceIcon::Trash, space: None, volume: None }
 }
 
 pub fn human_size(b: u64) -> String {
@@ -202,19 +305,95 @@ mod tests {
     #[test]
     fn mounts() {
         let mi = "\
-22 1 0:21 / / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@
+22 1 0:21 /@ / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw,subvol=/@
 23 22 0:5 / /dev rw - devtmpfs devtmpfs rw
 30 22 259:3 / /home/u/buildfs rw - ext4 /dev/nvme0n1p3 rw
 31 22 8:1 / /mnt/Storage rw - ext4 /dev/sda1 rw
 32 22 8:17 / /run/media/u/My\\040Stick rw - vfat /dev/sdb1 rw
 33 22 0:40 / /mnt/tmp rw - tmpfs tmpfs rw
 34 22 0:41 / /mnt/server rw - nfs4 srv:/export rw
+35 22 8:1 /projects /srv/projects rw - ext4 /dev/sda1 rw
+36 22 7:0 / /snap/core/1 ro - squashfs /dev/loop0 ro
+37 22 0:42 / /mnt/pool rw - fuse.mergerfs pool rw
 ";
         let v = parse_mounts(mi);
-        let names: Vec<&str> = v.iter().map(|(_, n, _)| n.as_str()).collect();
-        assert_eq!(names, vec!["System", "Storage", "My Stick", "server"]);
-        assert!(is_network_fs(&v[3].2) && !is_network_fs(&v[1].2));
-        assert_eq!(v[2].0, PathBuf::from("/run/media/u/My Stick"));
+        let names: Vec<&str> = v.iter().map(|m| m.name.as_str()).collect();
+        // a bind of a folder of sda1 is not a second disk; snaps are not disks; a FUSE pool under /mnt is
+        assert_eq!(names, vec!["System", "buildfs", "Storage", "My Stick", "server", "pool"]);
+        assert!(is_network_fs(&v[4].fstype) && !is_network_fs(&v[2].fstype));
+        assert_eq!(v[3].path, PathBuf::from("/run/media/u/My Stick"));
+        assert_eq!(v[3].source, "/dev/sdb1");
+    }
+
+    /// The owner's machine (mountinfo of 2026-12-11, home and server renamed): every real partition once, named by
+    /// its label; the root btrfs's subvolumes (/home, /var/*, /srv, /root, /swap) are "System"; no ESP, zram,
+    /// docker overlays, portals or gvfs.
+    #[test]
+    fn the_owners_mounts() {
+        let mi = include_str!("udisks/testdata/mountinfo-owner.txt");
+        let mut v = parse_mounts(mi);
+        let labels: std::collections::HashMap<String, String> =
+            [("nvme0n1p1", "ESP"), ("nvme0n1p2", "cachyos"), ("nvme0n1p3", "buildfs"), ("sda1", "data"), ("sdb1", "storage2t"), ("zram0", "zram0"), ("sdc", "MINICE-KEYS-LUKS")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        label_mounts(&mut v, &labels, |s| s.trim_start_matches("/dev/").to_string());
+        let rows: Vec<(&str, &str)> = v.iter().map(|m| (m.name.as_str(), m.path.to_str().unwrap())).collect();
+        assert_eq!(rows, [("System", "/"), ("buildfs", "/home/u/buildfs"), ("data", "/mnt/data"), ("storage2t", "/mnt/Storage"), ("server", "/mnt/server")]);
+    }
+
+    fn vol(name: &str, state: crate::udisks::VolState, system: bool, removable: bool) -> crate::udisks::Volume {
+        crate::udisks::Volume {
+            name: name.into(),
+            fs_object: format!("/o/{name}"),
+            device: format!("/dev/{name}"),
+            crypto: None,
+            state,
+            drive: None,
+            system,
+            removable,
+            fstype: "ext4".into(),
+            label: name.into(),
+            uuid: String::new(),
+            size: 1,
+            read_only: false,
+        }
+    }
+
+    #[test]
+    fn devices_merge_mountinfo_with_udisks() {
+        use crate::udisks::VolState::*;
+        let place = |name: &str, path: &str, icon| Place { name: name.into(), path: path.into(), icon, space: Some((1, 2)), volume: None };
+        let mounted = vec![place("System", "/", PlaceIcon::Root), place("buildfs", "/home/u/buildfs", PlaceIcon::Drive), place("CARD", "/mnt/card", PlaceIcon::Drive)];
+        let vols = vec![
+            vol("cachyos", Mounted("/".into()), true, false),
+            vol("buildfs", Mounted("/home/u/buildfs".into()), true, false),
+            vol("CARD", Mounted("/mnt/card".into()), false, true),
+            vol("old", Unmounted, true, false),
+            vol("STICK", Locked, false, true),
+            vol("SD", Unmounted, false, true),
+        ];
+        let d = merge_devices(&mounted, &vols);
+        let rows: Vec<(&str, &str, PlaceIcon, bool)> = d.iter().map(|p| (p.name.as_str(), p.path.to_str().unwrap(), p.icon, p.needs_mount())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("System", "/", PlaceIcon::Root, false),
+                ("buildfs", "/home/u/buildfs", PlaceIcon::Drive, false),
+                ("CARD", "/mnt/card", PlaceIcon::Removable, false),
+                ("STICK", "", PlaceIcon::Removable, true),
+                ("SD", "", PlaceIcon::Removable, true),
+            ]
+        );
+        assert_eq!(d[1].volume.as_ref().map(|v| v.name.as_str()), Some("buildfs"));
+        // without UDisks the mountinfo rows stay as they are
+        assert_eq!(merge_devices(&mounted, &[]), mounted);
+    }
+
+    #[test]
+    fn nearly_full_is_ninety_percent() {
+        assert!(!nearly_full(89, 100));
+        assert!(nearly_full(90, 100));
+        assert!(nearly_full(100, 100));
+        assert!(!nearly_full(0, 0), "a 0-byte disk is not full");
+        assert!(nearly_full(u64::MAX, u64::MAX));
     }
 
     #[test]

@@ -16,7 +16,8 @@ const LABEL_W: f32 = 112.0;
 pub fn view<'a>(app: &'a App, p: &'a Props) -> Element<'a, Message> {
     let t = &app.glass.tokens;
     let (hue, g) = match &p.target {
-        Target::Disk { mount, .. } => ("silver", if mount.starts_with("/run/media") || mount.starts_with("/media") { glyph::USB } else { glyph::DRIVE }),
+        Target::Disk { volume: Some(v), .. } if v.state == crate::udisks::VolState::Locked => ("silver", glyph::LOCK),
+        Target::Disk { mount, volume, .. } => ("silver", if mount.starts_with("/run/media") || mount.starts_with("/media") || volume.as_ref().is_some_and(|v| v.removable) { glyph::USB } else { glyph::DRIVE }),
         Target::Paths(paths) if paths.len() > 1 => ("silver", glyph::COPY),
         Target::Paths(_) if p.kind == Kind::Folder || p.is_dir => tiles::tile(Kind::Folder, &p.title, true, tiles::Special::None),
         Target::Paths(_) => tiles::tile(p.kind, &p.title, false, tiles::Special::None),
@@ -25,7 +26,7 @@ pub fn view<'a>(app: &'a App, p: &'a Props) -> Element<'a, Message> {
     let head = row![tile, column![semibold(p.title.as_str(), 16.0, t.ink).wrapping(text::Wrapping::WordOrGlyph), label(p.subtitle.as_str(), 12.0, t.muted)].spacing(3)].spacing(14).align_y(Alignment::Center);
     let mut col = Column::new().spacing(16).push(head);
     if let Some((used, total)) = p.usage {
-        col = col.push(usage_bar(used, total, t.accent, t.white(0.10)));
+        col = col.push(usage_bar(used, total, super::style::meter_fill(t, crate::places::nearly_full(used, total)), t.white(0.10)));
         col = col.push(label(usage_line(used, total), 12.0, t.muted));
     }
     let rule = t.white(0.08);
@@ -46,7 +47,7 @@ pub fn view<'a>(app: &'a App, p: &'a Props) -> Element<'a, Message> {
     opaque(mouse_area(area).on_press(Message::CloseProps).on_right_press(Message::CloseProps))
 }
 
-/// The disk's usage: 8 high, the used part in the accent on the track.
+/// The disk's usage: 8 high, the used part in `fill` (the accent, red when nearly full) on the track.
 fn usage_bar<'a>(used: u64, total: u64, fill: Color, track: Color) -> Element<'a, Message> {
     let f = if total > 0 { (used as f64 / total as f64).clamp(0.0, 1.0) } else { 0.0 };
     let part = |w: u16, c: Color| container(Space::new()).width(Length::FillPortion(w.max(1))).height(8).style(move |_| container::Style { background: bg(c), border: border::rounded(4), ..Default::default() });

@@ -39,6 +39,13 @@ impl App {
     pub(crate) fn on_key(&mut self, key: Key, mods: Modifiers, text: Option<String>) -> Task<Message> {
         self.mods = mods;
         let ctrl = mods.control();
+        if self.unlock.is_some() {
+            // the passphrase field takes the typing; Enter is its submit
+            if let Key::Named(Named::Escape) = key {
+                return self.update(Message::Unlock(crate::app::UnlockMsg::Cancel));
+            }
+            return Task::none();
+        }
         if let Some(c) = self.conflicts.front() {
             let _ = c;
             if let Key::Named(Named::Escape) = key {
