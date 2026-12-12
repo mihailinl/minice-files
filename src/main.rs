@@ -14,6 +14,7 @@ mod model;
 mod opener;
 mod ops;
 mod places;
+mod portal;
 mod properties;
 mod script;
 mod tabs;
@@ -32,6 +33,7 @@ use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
     eprintln!("usage: minice-files [DIR | FILE | URI] [--select FILE]... [--service] [--size WxH] [--script FILE] [--shots DIR]");
+    eprintln!("       minice-files --portal          the file chooser portal backend (D-Bus activated)");
     std::process::exit(2)
 }
 
@@ -41,6 +43,16 @@ const APP_ID: &str = "org.minice.Files";
 const OLD_APP_ID: &str = "minice-files";
 
 fn main() -> iced::Result {
+    // the file chooser portal: the D-Bus service, and the dialog process it starts per request (src/portal/)
+    match std::env::args().nth(1).as_deref() {
+        Some("--portal") => std::process::exit(portal::serve_session()),
+        Some("--chooser-ui") => std::process::exit(portal::dialog_process()),
+        Some("--chooser-ui-kind") => {
+            println!("{}", if portal::placeholder::IS_PLACEHOLDER { "placeholder" } else { "minice" });
+            return Ok(());
+        }
+        _ => {}
+    }
     let t0 = std::time::Instant::now();
     #[cfg(feature = "profile")]
     profile::from_env();
