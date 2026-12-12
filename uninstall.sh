@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Remove what install.sh put in place, and give folders back to the file manager that had them before --default.
 # Your files, bookmarks and settings (~/.config/minice) are not touched.
-#   ./uninstall.sh
+#   ./uninstall.sh, or $XDG_DATA_HOME/minice-files/uninstall.sh (install.sh puts a copy there)
 set -euo pipefail
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 state=$data/minice-files

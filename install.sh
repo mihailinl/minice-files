@@ -3,6 +3,7 @@
 #   ~/.local/bin/minice-files                                      the program
 #   $XDG_DATA_HOME/applications/minice-files.desktop               the launcher (Exec is the absolute path)
 #   $XDG_DATA_HOME/icons/hicolor/scalable/apps/minice-files.svg   the icon
+#   $XDG_DATA_HOME/minice-files/uninstall.sh                       removes all of it again, without the repo
 # With --default it also becomes this user's file manager: folders open in it (xdg-mime, the previous choice is kept
 # for uninstall.sh) and other apps' "Show in folder" reaches it (a D-Bus service file for org.freedesktop.FileManager1).
 #   ./install.sh [--default] [--no-build]
@@ -34,10 +35,12 @@ mkdir -p "$data/applications"
 sed "s|^Exec=minice-files|Exec=$bin_dir/minice-files|" "$here/minice-files.desktop" >"$data/applications/minice-files.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$data/applications" || true
 command -v gtk-update-icon-cache >/dev/null && [[ -f $data/icons/hicolor/index.theme ]] && gtk-update-icon-cache -q "$data/icons/hicolor" || true
-echo "installed $bin_dir/minice-files"
+mkdir -p "$state"
+install -Dm755 "$here/uninstall.sh" "$state/uninstall.sh"
+echo "installed $bin_dir/minice-files (remove it with $state/uninstall.sh)"
 
 if [[ $default == 1 ]]; then
-  mkdir -p "$state" "$data/dbus-1/services"
+  mkdir -p "$data/dbus-1/services"
   if command -v xdg-mime >/dev/null; then
     prev=$(xdg-mime query default inode/directory 2>/dev/null || true)
     [[ -n $prev && $prev != minice-files.desktop && ! -f $state/previous-default ]] && echo "$prev" >"$state/previous-default"
@@ -45,5 +48,5 @@ if [[ $default == 1 ]]; then
   fi
   printf '[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s --service\n' "$bin_dir/minice-files" \
     >"$data/dbus-1/services/org.freedesktop.FileManager1.service"
-  echo "Files is now the file manager for folders and \"Show in folder\" (./uninstall.sh puts the previous one back)"
+  echo "Files is now the file manager for folders and \"Show in folder\" (uninstall.sh puts the previous one back)"
 fi
