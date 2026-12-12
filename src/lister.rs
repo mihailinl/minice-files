@@ -125,13 +125,24 @@ pub fn spawn_list(dir: PathBuf, gen: u64, current: Current, sink: impl Fn(ListEv
 /// Watch `dir` (not recursive) on a thread that owns the inotify watch and ends (dropping it) once the
 /// shown generation changes. Events are coalesced for 150 ms, then the touched names are stat'ed on that
 /// thread and sent as one `Changes` (or `Relist` for more than 3000 names or an overflow).
+///
+/// Only real changes are sent: every message makes the window rebuild and redraw, so an idle folder must send
+/// nothing. Reads are not changes (`is_change`): Files' own type sniffing and thumbnailing open files, and counting
+/// those made the watcher wake itself every 150 ms forever (and other programs' reads, e.g. git opening
+/// `~/.gitconfig` hundreds of times a second, kept it busy as well). A name whose entry looks the same as last
+/// time, or that came and went between two looks (a temp file renamed over its target), is not sent either (`Known`).
+/// The thread sleeps until an event comes (it looks at the generation once a second).
 pub fn spawn_watch(dir: PathBuf, gen: u64, current: Current, sink: impl Fn(ListEvent) + Send + 'static) {
     let _ = std::thread::Builder::new().name("watch".into()).spawn(move || {
         let pending: Arc<Mutex<(HashSet<std::ffi::OsString>, bool)>> = Arc::default();
         let p2 = pending.clone();
+        let (poke, woke) = std::sync::mpsc::sync_channel::<()>(1);
         let Ok(mut w) = notify::INotifyWatcher::new(
             move |res: notify::Result<notify::Event>| {
                 let Ok(ev) = res else { return };
+                if !ev.need_rescan() && !is_change(&ev.kind) {
+                    return;
+                }
                 if let Ok(mut p) = p2.lock() {
                     if ev.need_rescan() {
                         p.1 = true;
@@ -142,6 +153,7 @@ pub fn spawn_watch(dir: PathBuf, gen: u64, current: Current, sink: impl Fn(ListE
                         }
                     }
                 }
+                let _ = poke.try_send(());
             },
             notify::Config::default(),
         ) else {
@@ -150,12 +162,20 @@ pub fn spawn_watch(dir: PathBuf, gen: u64, current: Current, sink: impl Fn(ListE
         if w.watch(&dir, RecursiveMode::NonRecursive).is_err() {
             return;
         }
+        // read after the watch is set; a name deleted in between was perhaps listed: its removal is sent as is
+        let mut known = Known::new(names_in(&dir));
+        let mut early = pending.lock().map(|p| p.0.clone()).unwrap_or_default();
         let hidden = hidden_names(&dir);
         loop {
-            std::thread::sleep(Duration::from_millis(150));
+            match woke.recv_timeout(Duration::from_secs(1)) {
+                Ok(()) => std::thread::sleep(Duration::from_millis(150)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
             if !current.is(gen) {
                 return;
             }
+            let _ = woke.try_recv(); // before taking: an event after this sends a new poke
             let (names, rescan) = {
                 let Ok(mut p) = pending.lock() else { return };
                 (std::mem::take(&mut p.0), std::mem::take(&mut p.1))
@@ -165,22 +185,76 @@ pub fn spawn_watch(dir: PathBuf, gen: u64, current: Current, sink: impl Fn(ListE
             }
             if rescan || names.len() > 3000 {
                 sink(ListEvent::Relist { gen });
+                known = Known::new(names_in(&dir));
+                early = pending.lock().map(|p| p.0.clone()).unwrap_or_default();
                 continue;
             }
             let mut upserts = Vec::new();
             let mut removed = HashSet::new();
             let mut budget = 50;
             for n in names {
-                match make_entry(&dir, &n, &hidden, &mut budget) {
-                    Some(e) => upserts.push(e),
-                    None => {
+                let now = make_entry(&dir, &n, &hidden, &mut budget);
+                match known.update(&n, now, !early.contains(&n)) {
+                    Some(Some(e)) => upserts.push(e),
+                    Some(None) => {
                         removed.insert(n.to_string_lossy().into_owned().into_boxed_str());
                     }
+                    None => {}
                 }
             }
-            sink(ListEvent::Changes { gen, upserts, removed });
+            early.clear();
+            if !upserts.is_empty() || !removed.is_empty() {
+                sink(ListEvent::Changes { gen, upserts, removed });
+            }
         }
     });
+}
+
+/// Whether an inotify event can change what the folder shows. Opening, reading and closing a file after reading
+/// are not changes (`IN_OPEN`, `IN_ACCESS`, `IN_CLOSE_NOWRITE`); closing after a write is.
+fn is_change(kind: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode, EventKind};
+    match kind {
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
+    }
+}
+
+fn names_in(dir: &Path) -> HashSet<std::ffi::OsString> {
+    fs::read_dir(dir).map(|rd| rd.filter_map(|de| de.ok().map(|de| de.file_name())).collect()).unwrap_or_default()
+}
+
+/// What the watcher has told the UI about the folder: the names it lists, and the last entry sent per name.
+struct Known {
+    present: HashSet<std::ffi::OsString>,
+    last: std::collections::HashMap<std::ffi::OsString, Entry>,
+}
+
+impl Known {
+    fn new(present: HashSet<std::ffi::OsString>) -> Self {
+        Self { present, last: Default::default() }
+    }
+
+    /// `now` is the name's entry as it is now (`None`: gone). Returns what to send: `Some(Some(entry))` an upsert,
+    /// `Some(None)` a removal, `None` nothing (the same entry as sent last time, or gone and never listed). With
+    /// `settled` false a removal is sent even for a name not known (one touched while the folder was being read).
+    fn update(&mut self, name: &std::ffi::OsStr, now: Option<Entry>, settled: bool) -> Option<Option<Entry>> {
+        match now {
+            Some(e) => {
+                if self.last.get(name) == Some(&e) {
+                    return None;
+                }
+                self.present.insert(name.to_os_string());
+                self.last.insert(name.to_os_string(), e.clone());
+                Some(Some(e))
+            }
+            None => {
+                self.last.remove(name);
+                (self.present.remove(name) || !settled).then_some(None)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -271,6 +345,76 @@ mod tests {
         }
         assert_eq!(ups.len(), 20);
         assert!(rem.contains("old"));
+        cur.0.store(2, Ordering::Relaxed);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn reads_are_not_changes() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, EventKind, ModifyKind, RemoveKind, RenameMode};
+        assert!(!is_change(&EventKind::Access(AccessKind::Open(AccessMode::Any))));
+        assert!(!is_change(&EventKind::Access(AccessKind::Read)));
+        assert!(!is_change(&EventKind::Access(AccessKind::Close(AccessMode::Read))));
+        assert!(is_change(&EventKind::Access(AccessKind::Close(AccessMode::Write))));
+        assert!(is_change(&EventKind::Create(CreateKind::File)));
+        assert!(is_change(&EventKind::Remove(RemoveKind::File)));
+        assert!(is_change(&EventKind::Modify(ModifyKind::Name(RenameMode::To))));
+        assert!(is_change(&EventKind::Modify(ModifyKind::Any)));
+    }
+
+    #[test]
+    fn known_sends_only_real_changes() {
+        use std::ffi::OsStr;
+        let entry = |name: &str, size| Entry { name: name.into(), size, mtime: 1, kind: Kind::Text, flags: 0, raw: None };
+        let mut k = Known::new([std::ffi::OsString::from("a.txt")].into_iter().collect());
+        // the first look at a listed name: sent (the watcher does not know what the lister read)
+        assert_eq!(k.update(OsStr::new("a.txt"), Some(entry("a.txt", 1)), true), Some(Some(entry("a.txt", 1))));
+        // the same entry again (an attribute change that shows nothing): not sent
+        assert_eq!(k.update(OsStr::new("a.txt"), Some(entry("a.txt", 1)), true), None);
+        assert_eq!(k.update(OsStr::new("a.txt"), Some(entry("a.txt", 2)), true), Some(Some(entry("a.txt", 2))));
+        // a temp file that came and went between two looks: never listed, nothing to remove
+        assert_eq!(k.update(OsStr::new(".a.txt.tmp"), None, true), None);
+        // gone after being listed: removed once
+        assert_eq!(k.update(OsStr::new("a.txt"), None, true), Some(None));
+        assert_eq!(k.update(OsStr::new("a.txt"), None, true), None);
+        // touched while the watcher read the folder: a removal is sent even for a name not known
+        let mut k = Known::new(HashSet::new());
+        assert_eq!(k.update(OsStr::new("b"), None, false), Some(None));
+    }
+
+    /// The regression: Files' own sniffing opened files in the shown folder, the watcher counted the opens and sent
+    /// a change every 150 ms forever (a rebuild and redraw of the window each time).
+    #[test]
+    fn watch_ignores_reads_and_unchanged_names() {
+        let d = tempdir("watchquiet");
+        fs::write(d.join("noext"), "plain words, no extension: sniffed").unwrap();
+        fs::write(d.join("note.txt"), "x").unwrap();
+        let cur = Current::default();
+        cur.0.store(1, Ordering::Relaxed);
+        let (tx, rx) = mpsc::channel();
+        spawn_watch(d.clone(), 1, cur.clone(), move |e| {
+            let _ = tx.send(e);
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        for _ in 0..20 {
+            let _ = fs::read(d.join("noext")).unwrap();
+            let _ = fs::read(d.join("note.txt")).unwrap();
+            let _ = fs::read_dir(&d).unwrap().count();
+        }
+        // a temp file renamed away before the watcher looks: nothing to show
+        fs::write(d.join(".tmp1"), "y").unwrap();
+        fs::remove_file(d.join(".tmp1")).unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(700)).is_err(), "reads and a vanished temp file send nothing");
+        fs::write(d.join("note.txt"), "longer now").unwrap();
+        match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(ListEvent::Changes { upserts, removed, .. }) => {
+                assert_eq!(upserts.iter().map(|e| &*e.name).collect::<Vec<_>>(), ["note.txt"]);
+                assert!(removed.is_empty());
+            }
+            e => panic!("{e:?}"),
+        }
+        // the watcher's own look at note.txt (and the sniff of it) does not come back as a change
+        assert!(rx.recv_timeout(Duration::from_millis(700)).is_err(), "no echo of the watcher's own reads");
         cur.0.store(2, Ordering::Relaxed);
         fs::remove_dir_all(d).unwrap();
     }
