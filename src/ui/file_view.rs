@@ -346,8 +346,13 @@ impl State {
             Mode::Grid => b.y + GRID_PAD,
         }
     }
+    /// The scroll offset as drawn: whole pixels, so text and thumbnails stay crisp while scrolling and the renderer's
+    /// caches (tile shadows by sub-pixel phase) keep hitting from frame to frame.
+    fn offset(&self) -> f32 {
+        drawn_offset(&self.phys)
+    }
     fn geom(&self, b: Rectangle, count: usize) -> Geom {
-        Geom { bounds: b, offset: self.phys.offset(), mode: self.mode, cols: self.cols, cell_w: self.cell_w, cell_h: self.cell_h, tile: self.tile, count }
+        Geom { bounds: b, offset: self.offset(), mode: self.mode, cols: self.cols, cell_w: self.cell_w, cell_h: self.cell_h, tile: self.tile, count }
     }
     /// Entrance progress of the item at `pos` (0 hidden .. 1 in place).
     fn enter(&self, pos: usize, now: Instant) -> f32 {
@@ -559,10 +564,7 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
                 if let Some(p) = &mut st.press {
                     let moved = position.distance(p.origin) > DRAG_THRESHOLD;
                     if p.band {
-                        let off = st.phys.offset();
-                        let a = p.origin + Vector::new(0.0, 0.0);
-                        let a_content = Point::new(a.x, a.y);
-                        let _ = a_content;
+                        let off = drawn_offset(&st.phys);
                         let start = st.band.map(|(s, _)| s).unwrap_or(Point::new(p.origin.x, p.origin.y + off));
                         let now = Point::new(position.x, position.y + off);
                         st.band = Some((start, now));
@@ -693,7 +695,7 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
                     animating |= st.pressed_t.map(|t| now.saturating_duration_since(t) < motion::HOVER).unwrap_or(false);
                 }
                 if st.content_h > b.height {
-                    scroll_trace(now.duration_since(st.epoch).as_secs_f64() * 1000.0, st.phys.offset());
+                    scroll_trace(now.duration_since(st.epoch).as_secs_f64() * 1000.0, st.offset());
                 }
                 // reveal (keyboard navigation): spring the minimal distance
                 if self.reveal.0 != st.revealed {
@@ -804,7 +806,7 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
             }
             self.draw_mode(r, st, b, st.mode, cur, now);
             if let Some((a, c)) = st.band {
-                let off = st.phys.offset();
+                let off = st.offset();
                 let rect = Rectangle { x: a.x.min(c.x), y: a.y.min(c.y) - off, width: (a.x - c.x).abs(), height: (a.y - c.y).abs() };
                 if let Some(rect) = rect.intersection(&b) {
                     r.fill_quad(Quad { bounds: rect, border: Border { color: with_alpha(t.accent, 0.7), width: 1.0, radius: 4.0.into() }, ..Default::default() }, with_alpha(t.accent, 0.14));
@@ -818,8 +820,13 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
     }
 }
 
+/// See `State::offset`.
+fn drawn_offset(phys: &Physics) -> f32 {
+    phys.offset().round()
+}
+
 fn visible_range(st: &State, b: Rectangle, count: usize) -> (usize, usize) {
-    let off = st.phys.offset().max(0.0);
+    let off = st.offset().max(0.0);
     let h = b.height;
     match st.mode {
         Mode::List => {
@@ -946,7 +953,7 @@ impl<'a, Message> FileView<'a, Message> {
         let count = self.listing.order.len();
         let (cols, cell_w) = grid_columns(b.width, self.tile);
         let g = Geom { cols, cell_w, cell_h: cell_for(self.tile).1, tile: self.tile, mode: Mode::Grid, ..st.geom(b, count) };
-        let off = st.phys.offset();
+        let off = st.offset();
         let pitch = g.pitch();
         let r0 = ((off - GRID_PAD) / pitch).floor().max(0.0) as usize;
         let r1 = ((off + b.height) / pitch).ceil() as usize + 1;
@@ -1018,7 +1025,7 @@ impl<'a, Message> FileView<'a, Message> {
     fn draw_list(&self, r: &mut R, st: &State, b: Rectangle, alpha: f32, now: Instant) {
         let t = self.tokens;
         let count = self.listing.order.len();
-        let off = st.phys.offset();
+        let off = st.offset();
         let top = b.y + HEADER_H;
         let rows = Rectangle { x: b.x, y: top, width: b.width, height: (b.height - HEADER_H).max(0.0) };
         let first = (off / ROW_H).floor().max(0.0) as usize;
@@ -1167,6 +1174,20 @@ impl<'a, Message: 'a> From<FileView<'a, Message>> for Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moving_scroll_is_drawn_at_whole_pixels() {
+        let mut phys = Physics::new();
+        phys.set_bounds(10_000.0, 800.0);
+        phys.wheel(3.0 * LINE_PX);
+        let fractional = (1..40).map(|i| {
+            phys.tick(i as f64 / 240.0);
+            (phys.offset(), drawn_offset(&phys))
+        });
+        let seen: Vec<_> = fractional.filter(|(raw, _)| raw.fract() != 0.0).collect();
+        assert!(!seen.is_empty(), "the spring never stood between pixels");
+        assert!(seen.iter().all(|(raw, drawn)| drawn.fract() == 0.0 && (raw - drawn).abs() <= 0.5));
+    }
 
     #[test]
     fn geom_hit_and_rects_roundtrip() {
