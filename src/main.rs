@@ -1,4 +1,6 @@
 //! minice-files: a fast file manager in the Minice glass style. See README.md for the design and the limits.
+#[cfg(feature = "profile")]
+mod profile;
 mod app;
 mod devices;
 mod dnd;
@@ -37,6 +39,8 @@ const OLD_APP_ID: &str = "minice-files";
 
 fn main() -> iced::Result {
     let t0 = std::time::Instant::now();
+    #[cfg(feature = "profile")]
+    profile::from_env();
     // The renderer is tiny-skia only (no wgpu in the build): PSS near 25 MB against about 110 MB for wgpu, and the
     // vendored softbuffer keeps the window's alpha for the blur behind it.
     // The font database scan is the slowest part of the first frame: start it now, in parallel with the Wayland

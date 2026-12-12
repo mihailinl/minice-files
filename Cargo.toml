@@ -22,6 +22,13 @@ zeroize = "1"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 raw-window-handle = "0.6"
+pprof = { version = "0.15", optional = true }
+
+[features]
+# A sampling profiler for measuring frames (src/profile.rs, tools/scroll-bench.sh PROFILE=); not in a normal build.
+profile = ["dep:pprof"]
+# iced's GPU renderer beside tiny-skia (measuring; ICED_BACKEND picks one)
+wgpu = ["iced/wgpu"]
 
 [profile.release]
 opt-level = 3
@@ -29,8 +36,15 @@ strip = true
 lto = "thin"
 codegen-units = 4
 
+# `cargo build --profile profiling`: the release build with symbols, for samply/perf (tools/scroll-bench.sh)
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
+
 # minice-glass's patches (see ../minice-glass/vendor/README.md): an Argb8888 softbuffer (a translucent tiny-skia
 # window) and iced_tiny_skia's damage/clip fixes. Patches apply only from the root being built, so they are here.
 [patch.crates-io]
 softbuffer = { path = "../minice-glass/vendor/softbuffer" }
 iced_tiny_skia = { path = "../minice-glass/vendor/iced_tiny_skia" }
+iced_wgpu = { path = "../minice-glass/vendor/iced_wgpu" }

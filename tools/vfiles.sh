@@ -5,7 +5,7 @@
 # the Minice theme choice) with the fixture's user dirs, so the sidebar shows the fixture; --live-config uses the
 # session's own config instead (to watch a palette or button-layout change repaint live). --breeze: stock Plasma's
 # Breeze Dark colours instead of the Minice theme; --layout XIA/M: kwinrc's ButtonsOnLeft / ButtonsOnRight.
-# Env: BIN (default the release build), MINICE_GLASS / MINICE_BUTTONS pass through.
+# Env: BIN (default the release build), MINICE_GLASS / MINICE_BUTTONS / MINICE_SCROLL_TRACE / ICED_BACKEND pass through.
 # Disks: Files never sees the real UDisks2 here (a click would reach the real disks): it gets the fake one that
 # tools/fake-udisks.sh starts, or none (MINICE_FILES_UDISKS_BUS overrides).
 set -euo pipefail
@@ -46,7 +46,7 @@ if [[ $live == 0 ]]; then
   printf 'XDG_DESKTOP_DIR="$HOME/Desktop"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_PICTURES_DIR="$HOME/Pictures"\nXDG_MUSIC_DIR="$HOME/Music"\nXDG_VIDEOS_DIR="$HOME/Videos"\n' >"$c/user-dirs.dirs"
   envs+=(XDG_CONFIG_HOME="$c")
 fi
-for v in MINICE_GLASS MINICE_GLASS_NO_SHADOW MINICE_BUTTONS MINICE_REDUCED_MOTION MINICE_FILES_TRACE MINICE_FILES_THROTTLE_MS; do
+for v in MINICE_GLASS MINICE_GLASS_NO_SHADOW MINICE_BUTTONS MINICE_REDUCED_MOTION MINICE_FILES_TRACE MINICE_FILES_THROTTLE_MS MINICE_SCROLL_TRACE ICED_BACKEND MINICE_FILES_PPROF MINICE_FILES_PPROF_WAIT MINICE_FILES_PPROF_SECS; do
   [[ -n ${!v:-} ]] && envs+=("$v=${!v}")
 done
 exec "$here/vrun.sh" "$session" files -- env "${envs[@]}" "$BIN" "$@"
