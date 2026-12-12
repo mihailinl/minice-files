@@ -1,12 +1,13 @@
-# Minice Files: handoff (2026-12-11)
+# Minice Files: handoff (2026-12-12)
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 152 (+1 ignored: the session's fake
-UDisks2), glass 62, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
-image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), winit 3 (`cd vendor/winit && cargo test
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 161 (+1 ignored: the session's fake
+UDisks2), glass 63, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
+image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), winit 8 (`cd vendor/winit && cargo test
 --lib -- wayland`), `tools/pointer-churn.sh files` and glass `tools/output-churn.sh` (sessions),
-`tools/portal-session-test.sh SESSION bus|portal` (file chooser, sessions), all green; clippy clean.
+`tools/portal-session-test.sh SESSION bus|portal`, `tools/chooser-parent-test.sh SESSION`, `tools/chooser-recent-test.sh SESSION`
+(file chooser, sessions), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -129,13 +130,35 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
   `uninstall.sh --file-dialogs` (README "File dialogs"). NOT installed on the owner's desktop (coordinator: only when
   told). Shots: `docs/screenshots/chooser-*.png` (`tools/chooser-shot.sh SESSION NAME SCRIPT -- METHOD HANDLE opts`,
   fixture `tools/chooser-fixture.sh`). Brave in a session: Ctrl+O -> this dialog -> the file opened in Brave.
+- Lane 2026-12-12, round 2 (the chooser's three gaps against §6):
+  - Over the asking window: the vendored winit sets the xdg-foreign parent (`import_toplevel` + `set_parent_of`) and
+    makes the window an `xdg_dialog_v1` (`set_modal` when the request is modal, the default) BEFORE its first commit
+    (glass `dialog_parent::set_for_next_window`, called in `portal::run_dialog`; vendor/README.md). KWin then centres
+    the dialog on the parent (only a dialog is centred: with the parent alone it opened centred on the screen) and
+    keeps it above. Files' late import (`foreign.rs`, `Msg::Parent`) is gone. Proof: `tools/chooser-parent-test.sh`
+    (glass `examples/foreign_parent` as the asking app, moved off-centre: a smaller and a bigger parent, centre
+    offset 0 px; the requests come before the first commit in WAYLAND_DEBUG). Shot `docs/screenshots/chooser-over-parent.png`.
+  - Dimming: KWin's own "Dialog Parent" effect (enabled by default) dims the parent of a modal dialog: brightness
+    60 % and saturation 40 %, 300 ms, both ways. Measured on a (60, 140, 240) parent: (91, 110, 148). The design's
+    black 42 % would be (35, 81, 139): KWin's is lighter and greyer. Not modal: the parent is untouched. No own dim
+    surface (a client cannot draw on another app's window, and a child surface would fight KWin's).
+  - Recent (`src/recent.rs`): a virtual place `recent:///` read from `$XDG_DATA_HOME/recently-used.xbel` (GTK's and
+    KDE's file); entries keep their folder (`Extra::dir`, `Listing::path_of`); rows show where the file lives under
+    its name and "Used" is the last use. Open lists files the filter takes (listed again on a filter change), Save
+    and the folder variants list the folders recent files are in; nothing is saved or chosen "in" Recent without a
+    selected folder (`accept`, `accept_label`). Private and gone entries are skipped; GTK's
+    `gtk-recent-files-enabled=false` / KDE's `UseRecent=false` hide it. Open / Save write the chosen files back
+    (GTK's dialog does too): the bookmark's times or a new bookmark, by temp file + fsync + rename (mode kept); a
+    file that is not XBEL is never touched. Proof: `tools/chooser-recent-test.sh` on the fixture's xbel (double-click
+    opens, Save into a recent folder, both written back, still well-formed). Shot `docs/screenshots/chooser-recent.png`.
+  - Rise: glass `rise` draws the whole dialog 10 px low at 96 % and eases it into place in 300 ms (the renderer's
+    transformation; layout and input unchanged), started when the window exists; none with reduced motion.
+    `MINICE_SLOW_MOTION=10` slows it to look at (script `shot`s).
 
 ## Left, in priority order
-- File chooser: the dialog opens centred on the screen, not on the asking window (KWin places it before
-  `set_parent_of` arrives; winit maps first), and the asking window is not dimmed (needs a modal xdg-dialog): both
-  wait on a winit hook asked for in minice-glass REQUESTS.md (2026-12-12). Not done: Recent in the sidebar (needs a
-  virtual folder from recently-used.xbel with each file's location), the 300 ms rise of the dialog (iced has no
-  transforms; KWin's open animation runs), the rows' stagger is Files' (22 ms / 330 ms, not 20 / 280). Devices show
+- File chooser: the parent's dim is KWin's (brightness 60 % + saturation 40 %), not black 42 %. During the 300 ms rise
+  KWin's blur and shadow cover the full window while the drawn dialog is up to 4 % smaller (a thin blurred rim).
+  Recent in Files' own sidebar: not designed. The rows' stagger is Files' (22 ms / 330 ms, not 20 / 280). Devices show
   mounted disks only (a dialog does not unlock or mount).
 - tiny-skia scrolling (the fallback) still repaints the whole view: 31 fps for a big grid. The real fix is scrolling by
   blitting in iced_tiny_skia's compositor: detect a layer whose primitives all moved by one whole-pixel dy since the

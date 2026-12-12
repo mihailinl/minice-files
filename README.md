@@ -77,6 +77,11 @@ file is kept and comes back on uninstall). It takes effect after `systemctl --us
 (`--restart-portal` does it) or the next login. `./uninstall.sh --file-dialogs` switches only the dialogs back;
 `./uninstall.sh` does it too. No global environment variable is changed.
 
+The dialog opens centred over the window that asked and stays above it; a modal request also has KWin dim that window
+(its "Dialog Parent" effect, on by default). Its sidebar's Recent shows the desktop's recently used files
+(`~/.local/share/recently-used.xbel`, shared with GTK and KDE apps), and what you open or save there is added to it,
+unless recent files are turned off in the desktop's settings.
+
 Which apps get it (they must ask the portal; checked in a KDE Plasma 6.8 test session where marked):
 
 | App | Uses it | Why |
@@ -116,9 +121,10 @@ selected, as does naming a file instead of a folder.
 | `ui/` | Custom widgets: `file_view.rs` (one virtualised widget for grid and list, its own scroll physics), `tiles.rs` (what a file looks like), `progress.rs` (the copy bar) |
 | `tabs.rs`, `keys.rs`, `info.rs` | Tabs and their history; the keyboard; the information panel's data |
 | `filemanager1.rs` | `org.freedesktop.FileManager1` on D-Bus ("Show in folder") |
-| `portal/` | The file chooser portal backend (`--portal`): `request.rs` / `response.rs` (the portal's options and reply), `chooser.rs` (the seam: one dialog process per request), `service.rs` (D-Bus), `foreign.rs` (the asking window), `memory.rs` (last folder per app), `dialog/` (the dialog: Files' window in a chooser mode) |
+| `portal/` | The file chooser portal backend (`--portal`): `request.rs` / `response.rs` (the portal's options and reply), `chooser.rs` (the seam: one dialog process per request), `service.rs` (D-Bus), `memory.rs` (last folder per app), `dialog/` (the dialog: Files' window in a chooser mode) |
 | `uri.rs` | `file://` URIs and paths, byte-exact |
 | `model.rs`, `lister.rs` | The folder model (sorted, filtered indices; incremental updates); listing streamed from worker threads, watched with inotify |
+| `recent.rs` | Recently used files (`recently-used.xbel`): the chooser's Recent place, and what it opens or saves written back |
 | `ops/` | Copy, move, trash, delete, rename, new folder, duplicate, compress, undo; `jobs.rs` runs each on its own thread |
 | `thumbs.rs`, `kind.rs`, `places.rs` | Thumbnails (freedesktop cache), file kinds (extension, shared-mime-info, content), sidebar places and mounted disks |
 | `udisks/`, `volumes.rs`, `devices.rs` | Disks through UDisks2 (drives that are not mounted, locked LUKS containers, mount / unlock / lock / eject, live plug and unplug; a fake UDisks2 for tests), what Files does with them, a mounted disk's facts from sysfs |
