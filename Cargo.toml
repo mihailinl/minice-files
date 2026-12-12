@@ -46,9 +46,11 @@ strip = false
 debug = "line-tables-only"
 
 # minice-glass's patches (see ../minice-glass/vendor/README.md): an Argb8888 softbuffer (a translucent tiny-skia
-# window), iced_tiny_skia's damage/clip fixes and iced_wgpu's 8-bit-alpha surface. Patches apply only from the root
-# being built, so they are here.
+# window), iced_tiny_skia's damage/clip fixes, iced_wgpu's 8-bit-alpha surface, and winit / smithay-clipboard that
+# survive a pointer going and coming back (tools/pointer-churn.sh). Patches apply only from the root being built.
 [patch.crates-io]
 softbuffer = { path = "../minice-glass/vendor/softbuffer" }
 iced_tiny_skia = { path = "../minice-glass/vendor/iced_tiny_skia" }
 iced_wgpu = { path = "../minice-glass/vendor/iced_wgpu" }
+winit = { path = "../minice-glass/vendor/winit" }
+smithay-clipboard = { path = "../minice-glass/vendor/smithay-clipboard" }
