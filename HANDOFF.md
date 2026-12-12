@@ -2,7 +2,7 @@
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 153 (+1 ignored: the session's fake
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 152 (+1 ignored: the session's fake
 UDisks2), glass 62, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
 image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), winit 3 (`cd vendor/winit && cargo test
 --lib -- wayland`), `tools/pointer-churn.sh files` and glass `tools/output-churn.sh` (sessions),
