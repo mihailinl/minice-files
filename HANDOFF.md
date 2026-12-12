@@ -2,8 +2,10 @@
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 113 (+1 ignored: the session's fake
-UDisks2), glass 57, `tools/test-install.sh`, vendored iced_tiny_skia 9 (`cargo test -p iced_tiny_skia` in glass), all green; clippy clean.
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 116 (+1 ignored: the session's fake
+UDisks2), glass 62, `tools/test-install.sh`, vendored iced_tiny_skia 19 (`cd vendor/iced_tiny_skia && cargo test --features
+image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), `tools/pointer-churn.sh files`
+(session), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -81,16 +83,40 @@ UDisks2), glass 57, `tools/test-install.sh`, vendored iced_tiny_skia 9 (`cargo t
     (glass `keep_own_frame_renamed`). install.sh installs the icons and copies uninstall.sh to
     `~/.local/share/minice-files/`. wgpu dropped: stripped binary 27.1 MB -> 21.2 MB.
 
+- Lane 2026-12-11c:
+  - Scrolling: wgpu is the renderer now (tiny-skia when there is no GPU; `--no-default-features` = software only).
+    `tools/scroll-bench.sh files [grid|list]` (2400x1300, scale 1, 60 Hz virtual output, 704 items of
+    `tools/scroll-fixture.sh`), release builds:
+
+    | path | grid scroll | list scroll | idle | RSS / PSS | first frame | stripped binary |
+    |---|---|---|---|---|---|---|
+    | tiny-skia before | 86 %, 25 fps | 76 %, 60 fps | 0 % | 55 / 52 MiB | ~35 ms | 21.2 MB |
+    | tiny-skia now | 78 %, 31 fps | 70 %, 60 fps | 0 % | 61 / 57 MiB | ~35 ms | (in the 26.9 MB one) |
+    | wgpu now | 10 %, 60 fps | 6 %, 60 fps | 0 % | 106 / 61 MiB | ~68 ms | 26.9 MB |
+
+    wgpu ~1.6 ms of CPU a frame: ~40 % of a core while scrolling at 260 Hz (not measurable here: the virtual output is
+    60 Hz). Profiles: `PROFILE=out tools/scroll-bench.sh` with a `--features profile` build (pprof; perf/samply are
+    blocked by perf_event_paranoid=2), `tools/fold-top.py out`. What the frame cost: tiny-skia = pixels (window and
+    pane quads over the whole damage, tile SDF shadows 27 %, AA paths); wgpu = re-tessellating every tile's glass edge
+    (34 %), text prepare, command encoding.
+    Fixes: glass `iced_wgpu` (RADV lists a 2-bit-alpha surface first: the "washed-out" wgpu glass) + `web-colors`;
+    glass edges cached per shape; iced_tiny_skia caches tile shadows by sub-pixel phase and skips clip-mask resets;
+    the file view draws the scroll at whole pixels.
+  - winit 0.30.13 / smithay-clipboard 0.7.3 panicked when a pointer went and came back while the app was busy
+    (events for the released pointer arrive with a dead proxy): vendored in glass, both drop such events.
+    `tools/pointer-churn.sh files` reproduces it (crashed round 1 before, clean after). Monitor patched too.
+  - Launchers show their `Name=` in the user's language (glass `desktop_entry`); rename and Properties keep the file
+    name; the info panel shows both (`docs/screenshots/launcher-*.png`).
+
 ## Left, in priority order
-- Scrolling cost: ~93 % of a core at 60 Hz for a big window (software rendering every frame); on a 260 Hz screen it
-  cannot keep up. Options: profile the frame (no perf on this box; a sampling profiler or tracing spans), cache
-  rendered tiles, or a GPU renderer (wgpu would need the transparent-surface path checked on KWin).
-- winit 0.30.13 panics "failed to get pointer data" (seat/pointer/mod.rs:409) when pointer devices come and go
-  quickly (seen with vinput.sh run once per wheel step); a real mouse unplugged/replugged may hit it. Use one
-  vinput command per gesture in sessions; a winit patch or update would fix it.
+- tiny-skia scrolling (the fallback) still repaints the whole view: 31 fps for a big grid. The real fix is scrolling by
+  blitting in iced_tiny_skia's compositor: detect a layer whose primitives all moved by one whole-pixel dy since the
+  buffer's age, memmove its region, damage only the exposed strip, what changed besides, the corners of quads under it
+  that are not plain interior (`interior_rect`) and the footprints of layers above it (the sticky header).
+- winit `output.rs` unwraps `OutputData` the same way (a monitor unplugged while busy may hit it); not reproduced.
+- Monitor still renders with tiny-skia; its glass would now be right with iced's `wgpu` feature (measure first).
 - xdg-toplevel-icon-v1: winit 0.30 does not implement it and owns the xdg_toplevel, so a run from the build dir
   shows the generic icon until install.sh has put the .desktop in place.
-- Grid/list labels of .desktop launchers show the file name ("steam.desktop"), not the entry's Name=.
 
 0b. Not proven live: the real UDisks2 actions (only the fake bus; the owner does the first real unlock). Folder previews ("a hint of the content") not done. The Properties tile could show
    the file's thumbnail. Monitor has its own copy of the icon lookup (src/data/desktop.rs): move it to glass `icons`.
