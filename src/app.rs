@@ -33,6 +33,8 @@ pub const RENAME_ID: &str = "rename";
 pub enum Message {
     /// another app asked to show folders or items (`crate::filemanager1`)
     Reveal(crate::filemanager1::Reveal),
+    /// the file chooser's own messages (src/portal/dialog/)
+    Chooser(crate::portal::dialog::update::Msg),
     WindowId(Option<window::Id>),
     WindowRaw(Option<Dnd>, Option<Arc<WindowFx>>),
     WindowSized(Size),
@@ -268,6 +270,8 @@ pub struct App {
     pub zoom: f32,
     pub motion: Motion,
     favorites_by_path: HashMap<PathBuf, Special>,
+    /// This window is the file chooser (`minice-files --chooser-ui`, src/portal/dialog/)
+    pub chooser: Option<Box<crate::portal::dialog::ChooserUi>>,
 }
 
 pub struct Args {
@@ -278,6 +282,8 @@ pub struct Args {
     pub service: bool,
     pub script: Option<PathBuf>,
     pub shots: PathBuf,
+    /// run as the file chooser for this request
+    pub chooser: Option<crate::portal::request::ChooserRequest>,
 }
 
 fn sink<T: Send + 'static>(tx: &mpsc::UnboundedSender<Message>, f: fn(T) -> Message) -> impl Fn(T) + Send + Sync + 'static {
@@ -385,16 +391,19 @@ impl App {
             zoom: 0.5,
             motion: Motion { info: Tween::new(1.0, Duration::from_millis(300)), toast: Tween::new(0.0, Duration::from_millis(320)) },
             favorites_by_path: HashMap::new(),
+            chooser: args.chooser.map(|r| Box::new(crate::portal::dialog::ChooserUi::new(r))),
         };
         app.spawn_places();
         app.spawn_disks();
         app.open_dir(args.dir, false);
         app.pending_select = args.select.into_iter().map(|n| (n, false)).collect();
-        crate::filemanager1::serve(app.tx.clone());
+        if app.chooser.is_none() {
+            crate::filemanager1::serve(app.tx.clone());
+        }
         if let Some(ms) = crate::ui::file_view::trace_ms() {
             eprintln!("minice-files trace: boot done {ms:.1} ms after start");
         }
-        let mut tasks = vec![Task::run(rx, |m| m), window::oldest().map(Message::WindowId)];
+        let mut tasks = vec![Task::run(rx, |m| m), window::oldest().map(Message::WindowId), app.chooser_boot()];
         if !app.script.is_empty() {
             tasks.push(crate::script::delay(900, Message::Script));
         }
@@ -620,6 +629,10 @@ impl App {
 
     /// What the panel describes: the one selected item, else the shown folder.
     pub fn info_target(&self) -> (PathBuf, crate::kind::Kind) {
+        // the chooser's several files: the one clicked last
+        if let Some(c) = self.listing.cursor.filter(|c| self.chooser.is_some() && self.listing.selected.contains(c)) {
+            return (self.listing.path_of(c), self.listing.entry(c).kind);
+        }
         if self.listing.selected.len() == 1 {
             let i = *self.listing.selected.iter().next().expect("one");
             return (self.listing.path_of(i), self.listing.entry(i).kind);
@@ -750,7 +763,15 @@ impl App {
     // ---- update ---------------------------------------------------------------------------------------
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        if self.chooser.is_some() {
+            if let Some(t) = self.chooser_gate(&msg) {
+                self.chooser_after();
+                self.refresh_info();
+                return t;
+            }
+        }
         let t = self.update_inner(msg);
+        self.chooser_after();
         // whatever changed the selection (clicks, keys, scripts, a finished job), the panel follows it
         self.refresh_info();
         t
@@ -763,7 +784,7 @@ impl App {
                 if let Some(id) = id {
                     // our own Wayland objects on iced's connection: drag-out, drop-in, blur, shadow
                     let raw = window::run(id, |w| (Dnd::attach(w), WindowFx::attach(w).map(Arc::new))).map(|(d, f)| Message::WindowRaw(d, f));
-                    return raw.chain(window::size(id).map(Message::WindowSized));
+                    return Task::batch([raw.chain(window::size(id).map(Message::WindowSized)), self.chooser_window(id)]);
                 }
             }
             Message::WindowRaw(d, fx) => {
@@ -1094,6 +1115,7 @@ impl App {
             }
             Message::Toast(s) => self.toast(s),
             Message::Script => return self.script_step(),
+            Message::Chooser(m) => return self.chooser_msg(m),
             Message::Shot(name, shot) => {
                 let path = self.shots_dir.join(format!("{name}.png"));
                 std::thread::spawn(move || {
@@ -1189,7 +1211,7 @@ impl App {
         Task::none()
     }
 
-    fn on_view(&mut self, ev: ViewEvent) -> Task<Message> {
+    pub(crate) fn on_view(&mut self, ev: ViewEvent) -> Task<Message> {
         let had_menu = self.context.is_some();
         if !matches!(ev, ViewEvent::Visible { .. } | ViewEvent::Context { .. }) {
             self.close_menus();
@@ -1503,6 +1525,9 @@ impl App {
         if self.animating(Instant::now()) {
             // display-rate frames only while something moves
             subs.push(minice_glass::frame_tick(16).map(|_| Message::Anim));
+        }
+        if self.chooser.is_some() {
+            subs.push(self.chooser_subscription());
         }
         Subscription::batch(subs)
     }

@@ -7,12 +7,12 @@
 //! - `request.rs` / `response.rs`: the portal's options -> `ChooserRequest`, `ChooserResult` -> the portal's reply.
 //! - `chooser.rs`: the seam. `Chooser::choose(ChooserRequest) -> ChooserResult`; the real one runs a dialog process
 //!   (`minice-files --chooser-ui`, request JSON on stdin, one result line on stdout).
-//! - `placeholder.rs`: the TEMPORARY dialog until the designed one exists. `foreign.rs`: the parent window.
+//! - `dialog/`: the dialog (handoff v8 §6), Files' own window in a chooser mode. `foreign.rs`: the parent window.
 //! - `memory.rs`: the folder each app last used.
 pub mod chooser;
+pub mod dialog;
 pub mod foreign;
 pub mod memory;
-pub mod placeholder;
 mod rawpath;
 pub mod request;
 pub mod response;
@@ -46,9 +46,25 @@ pub fn dialog_process() -> i32 {
         return 2;
     }
     let result = match serde_json::from_str::<request::ChooserRequest>(&line) {
-        Ok(req) => placeholder::run(req),
+        Ok(req) => run_dialog(req),
         Err(e) => response::ChooserResult::Failed(format!("bad request: {e}")),
     };
     println!("{}", chooser::result_line(&result));
     0
+}
+
+/// The dialog for one request: Files' window in chooser mode; the answer it left, or Cancelled when it was closed.
+fn run_dialog(req: request::ChooserRequest) -> response::ChooserResult {
+    minice_glass::kwin_effects::keep_own_frame(crate::APP_ID);
+    let dir = req.start_folder.clone();
+    let shots = std::env::var_os("MINICE_FILES_SHOTS").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
+    let script = std::env::var_os("MINICE_FILES_SCRIPT").map(std::path::PathBuf::from);
+    let args = crate::app::Args { dir, select: Vec::new(), service: false, script, shots, chooser: Some(req) };
+    let size = iced::Size::new(dialog::W, dialog::H);
+    let r = crate::run(args, size, iced::Size::new(720.0, 460.0));
+    match (dialog::ANSWER.get(), r) {
+        (Some(a), _) => a.clone(),
+        (None, Ok(())) => response::ChooserResult::Cancelled,
+        (None, Err(e)) => response::ChooserResult::Failed(format!("the dialog window failed: {e}")),
+    }
 }

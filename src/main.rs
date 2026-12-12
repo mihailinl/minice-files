@@ -48,7 +48,7 @@ fn main() -> iced::Result {
         Some("--portal") => std::process::exit(portal::serve_session()),
         Some("--chooser-ui") => std::process::exit(portal::dialog_process()),
         Some("--chooser-ui-kind") => {
-            println!("{}", if portal::placeholder::IS_PLACEHOLDER { "placeholder" } else { "minice" });
+            println!("minice");
             return Ok(());
         }
         _ => {}
@@ -101,16 +101,24 @@ fn main() -> iced::Result {
     // the size is chosen before the window exists (resizing after it opened breaks iced, see minice_glass::screen)
     let size = size.unwrap_or_else(|| ui::first_size(minice_glass::screen::smallest_logical_size().map(|(w, h)| Size::new(w as f32, h as f32))));
     minice_glass::kwin_effects::keep_own_frame_renamed(APP_ID, &[OLD_APP_ID]);
-    let args = app::Args { dir, select, service, script, shots };
+    let args = app::Args { dir, select, service, script, shots, chooser: None };
+    run(args, size, Size::new(ui::MIN_W, ui::MIN_H))
+}
+
+/// Run Files' window: the file manager, or (with `args.chooser`) the file chooser dialog.
+pub fn run(args: app::Args, size: Size, min_size: Size) -> iced::Result {
     let boot = std::cell::RefCell::new(Some(args));
     let application = iced::application(move || app::App::boot(boot.borrow_mut().take().expect("boot once")), app::App::update, app::App::view)
-        .title(|a: &app::App| format!("{} \u{2014} Files", a.title()))
+        .title(|a: &app::App| match a.chooser_ui() {
+            Some(c) => c.title(),
+            None => format!("{} \u{2014} Files", a.title()),
+        })
         .subscription(app::App::subscription)
         .style(|a: &app::App, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: a.glass.tokens.ink })
         .default_font(minice_glass::fonts::SANS)
         .window(window::Settings {
             size,
-            min_size: Some(Size::new(ui::MIN_W, ui::MIN_H)),
+            min_size: Some(min_size),
             decorations: false,
             transparent: true,
             // blur is ours (minice_glass::window_fx): through the protocol the compositor offers

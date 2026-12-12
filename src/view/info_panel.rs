@@ -20,6 +20,37 @@ fn fact<'a>(k: &'a str, v: String, mono: bool, color: Color, t: &Tokens) -> Elem
     row![label(k, 13.0, t.muted), value].spacing(12).align_y(Alignment::Center).into()
 }
 
+/// The preview box: the picture, the first lines of a text file fading out, or the big tile (`tile` = size, radius,
+/// glyph size). Files' panel and the file chooser's preview (§6) both show it. `v` fades it.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_box<'a>(app: &'a App, path: &std::path::Path, kind: crate::kind::Kind, name: &str, is_dir: bool, info: Option<&'a std::sync::Arc<crate::info::Info>>, height: f32, tile: (f32, f32, f32), v: f32) -> Element<'a, Message> {
+    let t = &app.glass.tokens.faded(v);
+    let special = app.places.iter().find(|p| p.path == path).and_then(|p| tiles::special_of(p.icon)).unwrap_or(tiles::Special::None);
+    let (hue, g) = tiles::tile(kind, name, is_dir, special);
+    let big: Element<'_, Message> = titlebar::tile(t, hue, g, tile.0, tile.1, tile.2, true).into();
+    let inner: Element<'_, Message> = match info.map(|i| &i.preview) {
+        Some(Preview::Image(h)) => image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Cover).border_radius(16.0).opacity(v).into(),
+        Some(Preview::Text(lines)) => {
+            let mut col = Column::new();
+            let fade_from = height * 0.70;
+            for (i, l) in lines.iter().enumerate() {
+                // a CSS mask from 70 % of the height down: each line fades by where it sits
+                let y = 14.0 + i as f32 * 17.6 + 8.8;
+                let a = if y < fade_from { 1.0 } else { (1.0 - (y - fade_from) / (height - fade_from)).clamp(0.0, 1.0) };
+                if a <= 0.0 {
+                    break;
+                }
+                let c = Color { a: t.ink.a * 0.8 * a, ..t.ink };
+                col = col.push(text(l.clone()).size(11).font(MONO).color(c).line_height(iced::Pixels(17.6)).wrapping(text::Wrapping::None));
+            }
+            container(col).padding([14, 16]).width(Length::Fill).height(Length::Fill).clip(true).into()
+        }
+        _ => container(big).center(Length::Fill).into(),
+    };
+    let (shade, ring) = (Color { a: 0.28 * v, ..Color::BLACK }, t.white(0.06));
+    container(inner).height(height).width(Length::Fill).clip(true).style(move |_| container::Style { background: bg(shade), border: Border { radius: 16.0.into(), width: 1.0, color: ring }, ..Default::default() }).into()
+}
+
 /// `v` is the slide-in progress (0..1): the panel fades in from 14 px to the right.
 pub fn view(app: &App, v: f32) -> Element<'_, Message> {
     let t = &app.glass.tokens.faded(v);
@@ -39,31 +70,7 @@ pub fn view(app: &App, v: f32) -> Element<'_, Message> {
         None => (name.clone(), kind_label),
     };
 
-    // preview
-    let special = app.places.iter().find(|p| p.path == path).and_then(|p| tiles::special_of(p.icon)).unwrap_or(tiles::Special::None);
-    let (hue, g) = tiles::tile(kind, &name, is_dir, special);
-    let big: Element<'_, Message> = titlebar::tile(t, hue, g, 92.0, 26.0, 40.0, true).into();
-    let inner: Element<'_, Message> = match info.map(|i| &i.preview) {
-        Some(Preview::Image(h)) => image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Cover).border_radius(16.0).opacity(v).into(),
-        Some(Preview::Text(lines)) => {
-            let mut col = Column::new();
-            let fade_from = 168.0 * 0.70;
-            for (i, l) in lines.iter().enumerate() {
-                // a CSS mask from 70 % of the height down: each line fades by where it sits
-                let y = 14.0 + i as f32 * 17.6 + 8.8;
-                let a = if y < fade_from { 1.0 } else { (1.0 - (y - fade_from) / (PREVIEW_H - fade_from)).clamp(0.0, 1.0) };
-                if a <= 0.0 {
-                    break;
-                }
-                let c = Color { a: t.ink.a * 0.8 * a, ..t.ink };
-                col = col.push(text(l.clone()).size(11).font(MONO).color(c).line_height(iced::Pixels(17.6)).wrapping(text::Wrapping::None));
-            }
-            container(col).padding([14, 16]).width(Length::Fill).height(Length::Fill).clip(true).into()
-        }
-        _ => container(big).center(Length::Fill).into(),
-    };
-    let (shade, ring) = (Color { a: 0.28 * v, ..Color::BLACK }, t.white(0.06));
-    let preview = container(inner).height(PREVIEW_H).width(Length::Fill).clip(true).style(move |_| container::Style { background: bg(shade), border: Border { radius: 16.0.into(), width: 1.0, color: ring }, ..Default::default() });
+    let preview = preview_box(app, &path, kind, &name, is_dir, info, PREVIEW_H, (92.0, 26.0, 40.0), v);
 
     let title = column![semibold(title_text, 16.0, t.ink).wrapping(text::Wrapping::WordOrGlyph), label(kind_label, 12.0, t.muted)].spacing(2);
 

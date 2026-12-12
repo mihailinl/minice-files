@@ -69,6 +69,7 @@ fn under(p: &Place) -> Under {
 }
 
 fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, under: Option<Under>) -> Element<'a, Message> {
+    let chooser = app.chooser.is_some();
     let t = &app.glass.tokens;
     let current = !p.path.as_os_str().is_empty() && app.listing.dir == p.path;
     let target = app.drag.as_ref().map(|d| d.pos).or(app.drop_hover).is_some_and(|pos| {
@@ -112,7 +113,31 @@ fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, under: Option<Under>) -> El
             shadow: Shadow::default(),
             snap: true,
         });
+    if chooser {
+        // the chooser has no place menus
+        return row.into();
+    }
     crate::ui::right_click::right_click(row, move |at| Message::PlaceMenu(place.clone(), at)).into()
+}
+
+/// The file chooser's sidebar (§6, 184 wide, rows 34): Home, Desktop, Documents, Downloads, Pictures, Projects, then
+/// Devices (the mounted ones: a dialog does not unlock or mount disks); no Network, no Trash.
+pub fn chooser_view(app: &App) -> Element<'_, Message> {
+    const CHOOSER_ROW: f32 = 34.0;
+    let t = &app.glass.tokens;
+    let mut col = Column::new().spacing(GAP).width(Length::Fill);
+    use crate::places::PlaceIcon;
+    for p in app.places.iter().filter(|p| !matches!(p.icon, PlaceIcon::Music | PlaceIcon::Videos)) {
+        col = col.push(place_row(app, p, CHOOSER_ROW, None));
+    }
+    let devices: Vec<&Place> = app.devices.iter().filter(|p| !p.needs_mount() && !p.path.as_os_str().is_empty()).collect();
+    if !devices.is_empty() {
+        col = col.push(container(label("Devices", 12.0, t.muted).font(minice_glass::fonts::MEDIUM)).padding(Padding { top: 12.0, right: 10.0, bottom: 6.0, left: 10.0 }));
+        for p in devices {
+            col = col.push(place_row(app, p, CHOOSER_ROW, None));
+        }
+    }
+    container(col).width(184).height(Length::Fill).clip(true).into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {

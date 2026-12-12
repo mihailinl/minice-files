@@ -48,11 +48,87 @@ pub fn fit_crumbs(c: &[(String, PathBuf)], room: f32) -> (bool, usize) {
     (first > 0, first)
 }
 
-fn seg<'a>(d: &'static str, on: bool, msg: Message, t: &Tokens) -> Element<'a, Message> {
+/// The sizes of the location / search / view-switch row: Files' header, or the file chooser's toolbar (§6).
+#[derive(Clone, Copy)]
+pub struct Bar {
+    /// capsule height, crumb text size, crumb button height
+    pub h: f32,
+    pub text: f32,
+    pub crumb_h: f32,
+    pub search_w: f32,
+    /// a view-switch segment
+    pub seg: (f32, f32),
+    pub seg_pad: f32,
+}
+
+impl Bar {
+    pub const FILES: Bar = Bar { h: 34.0, text: 14.0, crumb_h: 26.0, search_w: 210.0, seg: (32.0, 28.0), seg_pad: 3.0 };
+    pub const CHOOSER: Bar = Bar { h: 32.0, text: 13.0, crumb_h: 24.0, search_w: 190.0, seg: (30.0, 28.0), seg_pad: 2.0 };
+}
+
+/// The location capsule: the place glyph and the crumbs that fit `room` px.
+pub fn location(app: &App, bar: Bar, room: f32) -> Element<'_, Message> {
+    let t = &app.glass.tokens;
+    let home = home_dir();
+    let all = crumbs(&app.listing.dir, &home, &app.trash.home.join("files"));
+    let (cut, first) = fit_crumbs(&all, room);
+    let mut loc = Row::new().spacing(2).align_y(Alignment::Center).push(glyph::icon(app.location_glyph(), 16.0, 1.6, t.muted)).push(Space::new().width(4));
+    if cut {
+        loc = loc.push(medium("\u{2026}", bar.text, t.muted)).push(glyph::icon(glyph::CRUMB, 14.0, 1.6, t.muted));
+    }
+    let n = all.len();
+    for (i, (name, path)) in all.into_iter().enumerate().skip(first) {
+        let last = i + 1 == n;
+        let caption = if last { super::style::semibold(name, bar.text, t.ink) } else { medium(name, bar.text, t.muted) };
+        loc = loc.push(round(container(caption).padding([0, 8]), (!last).then(|| Message::Navigate(path)), Length::Shrink, bar.crumb_h, None, t));
+        if !last {
+            loc = loc.push(glyph::icon(glyph::CRUMB, 14.0, 1.6, t.muted));
+        }
+    }
+    let pad_l = if bar.h < 34.0 { 10.0 } else { 12.0 };
+    capsule(container(loc).padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: pad_l }).center_y(bar.h).clip(true), bar.h, t.field).width(Length::Fill).into()
+}
+
+/// Search: "Search <folder>", an accent ring while it has text.
+pub fn search(app: &App, bar: Bar) -> Element<'_, Message> {
+    let t = &app.glass.tokens;
+    let (ink, muted, accent, field) = (t.ink, t.muted, t.accent, t.field);
+    let ring = !app.search.is_empty();
+    let input = text_input(&format!("Search {}", app.title()), &app.search).id(SEARCH_ID).on_input(Message::Search).size(bar.text.max(13.0)).padding(0).width(Length::Fill).style(move |_: &Theme, _| text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: muted,
+        placeholder: Color { a: muted.a * 0.8, ..muted },
+        value: ink,
+        selection: Color { a: 0.45, ..accent },
+    });
+    container(row![glyph::icon(glyph::SEARCH, 16.0, 1.6, muted), input].spacing(8).align_y(Alignment::Center))
+        .padding([0, 12])
+        .width(bar.search_w)
+        .height(bar.h)
+        .center_y(bar.h)
+        .style(move |_| container::Style { background: bg(field), border: Border { radius: (bar.h / 2.0).into(), width: if ring { 1.0 } else { 0.0 }, color: accent }, ..Default::default() })
+        .into()
+}
+
+/// The grid / list switch (the chooser puts list first: its default view).
+pub fn view_switch(app: &App, bar: Bar) -> Element<'_, Message> {
+    let t = &app.glass.tokens;
+    let field = t.field;
+    let grid = seg(glyph::GRID, app.mode == Mode::Grid, Message::SetMode(Mode::Grid), bar.seg, t);
+    let list = seg(glyph::LIST, app.mode == Mode::List, Message::SetMode(Mode::List), bar.seg, t);
+    let pair = if app.chooser.is_some() { row![list, grid] } else { row![grid, list] };
+    container(pair.spacing(2))
+        .padding(bar.seg_pad)
+        .style(move |_| container::Style { background: bg(field), border: border::rounded(17), ..Default::default() })
+        .into()
+}
+
+fn seg<'a>(d: &'static str, on: bool, msg: Message, size: (f32, f32), t: &Tokens) -> Element<'a, Message> {
     let (ink, muted, lit, hover) = (t.ink, t.muted, t.white(0.14), t.white(0.08));
     button(container(glyph::icon(d, 16.0, 1.6, if on { ink } else { muted })).center(Length::Fill))
-        .width(32)
-        .height(28)
+        .width(size.0)
+        .height(size.1)
         .padding(0)
         .on_press(msg)
         .style(move |_: &Theme, st| button::Style {
@@ -87,50 +163,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .spacing(2)
     .align_y(Alignment::Center);
 
-    // location: place glyph + crumbs
-    let home = home_dir();
-    let all = crumbs(&app.listing.dir, &home, &app.trash.home.join("files"));
     let fixed = 12.0 + 4.0 + 12.0 + 8.0 + 210.0 + 8.0 + 70.0 + 8.0 + 34.0 + 8.0 + 80.0 + 28.0 + 8.0 + 120.0;
     let room = (app.win_size.width.max(900.0) - fixed - titlebar::group_width(g.style, g.plan.left.len() + g.plan.right.len())).max(120.0);
-    let (cut, first) = fit_crumbs(&all, room);
-    let mut loc = Row::new().spacing(2).align_y(Alignment::Center).push(glyph::icon(app.location_glyph(), 16.0, 1.6, t.muted)).push(Space::new().width(4));
-    if cut {
-        loc = loc.push(medium("\u{2026}", 14.0, t.muted)).push(glyph::icon(glyph::CRUMB, 14.0, 1.6, t.muted));
-    }
-    let n = all.len();
-    for (i, (name, path)) in all.into_iter().enumerate().skip(first) {
-        let last = i + 1 == n;
-        let caption = if last { super::style::semibold(name, 14.0, t.ink) } else { medium(name, 14.0, t.muted) };
-        loc = loc.push(round(container(caption).padding([0, 8]), (!last).then(|| Message::Navigate(path)), Length::Shrink, 26.0, None, t));
-        if !last {
-            loc = loc.push(glyph::icon(glyph::CRUMB, 14.0, 1.6, t.muted));
-        }
-    }
-    let loc = capsule(container(loc).padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: 12.0 }).center_y(34).clip(true), 34.0, t.field).width(Length::Fill);
-
-    // search: "Search <folder>", an accent ring while it has text
-    let (ink, muted, accent, field) = (t.ink, t.muted, t.accent, t.field);
-    let ring = !app.search.is_empty();
-    let input = text_input(&format!("Search {}", app.title()), &app.search).id(SEARCH_ID).on_input(Message::Search).size(14).padding(0).width(Length::Fill).style(move |_: &Theme, _| text_input::Style {
-        background: Background::Color(Color::TRANSPARENT),
-        border: Border::default(),
-        icon: muted,
-        placeholder: Color { a: muted.a * 0.8, ..muted },
-        value: ink,
-        selection: Color { a: 0.45, ..accent },
-    });
-    let search = container(row![glyph::icon(glyph::SEARCH, 16.0, 1.6, muted), input].spacing(8).align_y(Alignment::Center)).padding([0, 12]).width(210).height(34).center_y(34).style(move |_| container::Style {
-        background: bg(field),
-        border: Border { radius: 17.0.into(), width: if ring { 1.0 } else { 0.0 }, color: accent },
-        ..Default::default()
-    });
-
-    let views = container(row![seg(glyph::GRID, app.mode == Mode::Grid, Message::SetMode(Mode::Grid), t), seg(glyph::LIST, app.mode == Mode::List, Message::SetMode(Mode::List), t)].spacing(2))
-        .padding(3)
-        .style(move |_| container::Style { background: bg(field), border: border::rounded(17), ..Default::default() });
+    let loc = location(app, Bar::FILES, room);
+    let search = search(app, Bar::FILES);
+    let views = view_switch(app, Bar::FILES);
     let info = icon_button(glyph::PANEL, 18.0, 1.6, t.ink, Some(Message::ToggleInfo), 34.0, app.info_open.then(|| t.white(0.12)), t);
 
-    let controls: Vec<Element<'_, Message>> = vec![nav.into(), loc.into(), search.into(), views.into(), info];
+    let controls: Vec<Element<'_, Message>> = vec![nav.into(), loc, search, views, info];
     titlebar::arrange(&g.plan, tile, left, right, controls).width(Length::Fill).into()
 }
 

@@ -2,7 +2,7 @@
 //! `select NAME...`, `context X Y`, `info`, `tab`, `zoom Z`, `search TEXT`, `rename`, `copyjob DST SRC...`,
 //! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, `context-bg X Y`,
 //! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, `place-click NAME`, `pass TEXT`,
-//! `pass-show [off]`, `pass-submit`, ...
+//! `pass-show [off]`, `pass-submit`, `chooser-name TEXT`, `chooser-accept`, ...
 use crate::app::{spawn_io, App, ContextMenu, Drag, MenuTarget, Message};
 use crate::ops::jobs::JobKind;
 use crate::ops::Choice;
@@ -170,6 +170,9 @@ impl App {
                 return Task::batch([t, next(200)]);
             }
             "quit" => return iced::exit(),
+            // the file chooser: type into the name field, press the accept button
+            "chooser-name" => return Task::batch([self.update(Message::Chooser(crate::portal::dialog::update::Msg::Name(arg.join(" ")))), next(100)]),
+            "chooser-accept" => return Task::batch([self.update(Message::Chooser(crate::portal::dialog::update::Msg::Accept)), next(300)]),
             _ => eprintln!("minice-files: unknown script command {cmd}"),
         }
         next(250)

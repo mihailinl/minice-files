@@ -4,7 +4,7 @@
 //! `minice-files --chooser-ui`: the request goes in as one JSON line on stdin, the answer comes back as one line
 //! `MINICE-CHOOSER-RESULT <json>` on stdout. So a dialog that crashes or hangs cannot take the service (or another
 //! app's dialog) with it, two apps can have dialogs open at once, and the UI is free to be any iced application.
-//! Whoever builds the real dialog replaces `ui::run` (today `placeholder::run`) and keeps this protocol.
+//! The dialog itself is `portal::run_dialog` (Files' window in chooser mode, `portal/dialog/`).
 use super::request::ChooserRequest;
 use super::response::ChooserResult;
 use iced::futures::channel::oneshot;

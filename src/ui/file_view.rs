@@ -92,6 +92,30 @@ pub enum Mode {
     List,
 }
 
+/// The list's metrics: Files (header 36, rows 39 with the rule, tile 24, four columns) or the file chooser (§6: header
+/// 34, rows 40, tile 26, Name 58 % / Size 16 % / Modified 26 %, both numbers right-aligned).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ListMetrics {
+    pub header: f32,
+    pub row: f32,
+    pub tile: f32,
+    pub tile_r: f32,
+    pub chooser: bool,
+}
+
+impl ListMetrics {
+    pub const FILES: ListMetrics = ListMetrics { header: HEADER_H, row: ROW_H, tile: LIST_TILE, tile_r: 7.0, chooser: false };
+    pub const CHOOSER: ListMetrics = ListMetrics { header: 34.0, row: 41.0, tile: 26.0, tile_r: 8.0, chooser: true };
+}
+
+/// What the file chooser adds to the view: items it cannot take (drawn at 36 %, inert), check boxes for picking
+/// several, and the item counts shown for folders.
+pub struct ChooserLook<'a> {
+    pub disabled: &'a HashSet<u32>,
+    pub checks: bool,
+    pub counts: &'a HashMap<u32, u32>,
+}
+
 /// Where things are, published every frame for the app's hit tests (window coordinates).
 #[derive(Clone, Copy, Debug)]
 pub struct Geom {
@@ -103,12 +127,13 @@ pub struct Geom {
     pub cell_h: f32,
     pub tile: f32,
     pub count: usize,
+    pub list: ListMetrics,
 }
 
 impl Default for Geom {
     fn default() -> Self {
         let (w, h) = cell_for(TILE);
-        Geom { bounds: Rectangle::default(), offset: 0.0, mode: Mode::Grid, cols: 1, cell_w: w, cell_h: h, tile: TILE, count: 0 }
+        Geom { bounds: Rectangle::default(), offset: 0.0, mode: Mode::Grid, cols: 1, cell_w: w, cell_h: h, tile: TILE, count: 0, list: ListMetrics::FILES }
     }
 }
 
@@ -123,13 +148,13 @@ pub fn grid_columns(width: f32, tile: f32) -> (usize, f32) {
 impl Geom {
     fn top(&self) -> f32 {
         match self.mode {
-            Mode::List => self.bounds.y + HEADER_H,
+            Mode::List => self.bounds.y + self.list.header,
             Mode::Grid => self.bounds.y + GRID_PAD,
         }
     }
     fn pitch(&self) -> f32 {
         match self.mode {
-            Mode::List => ROW_H,
+            Mode::List => self.list.row,
             Mode::Grid => self.cell_h + GAP,
         }
     }
@@ -140,7 +165,7 @@ impl Geom {
         }
         match self.mode {
             Mode::List => {
-                let row = ((p.y - self.top() + self.offset) / ROW_H).floor();
+                let row = ((p.y - self.top() + self.offset) / self.list.row).floor();
                 (row >= 0.0 && (row as usize) < self.count).then_some(row as usize)
             }
             Mode::Grid => {
@@ -161,7 +186,7 @@ impl Geom {
     /// The hit area of an item (list: the row; grid: the cell).
     pub fn item_rect(&self, pos: usize) -> Rectangle {
         match self.mode {
-            Mode::List => Rectangle { x: self.bounds.x, y: self.top() + pos as f32 * ROW_H - self.offset, width: self.bounds.width, height: ROW_H - 1.0 },
+            Mode::List => Rectangle { x: self.bounds.x, y: self.top() + pos as f32 * self.list.row - self.offset, width: self.bounds.width, height: self.list.row - 1.0 },
             Mode::Grid => {
                 let cols = self.cols.max(1);
                 let (row, col) = (pos / cols, pos % cols);
@@ -181,8 +206,9 @@ impl Geom {
         let r = self.item_rect(pos);
         match self.mode {
             Mode::List => {
-                let c = columns(self.bounds);
-                Rectangle { x: c.name + 8.0 + LIST_TILE + 10.0 - 6.0, y: r.y + 5.0, width: (c.size - c.name - LIST_TILE - 24.0).max(80.0), height: 28.0 }
+                let c = columns_for(self.bounds, self.list.chooser);
+                let tile = self.list.tile;
+                Rectangle { x: c.name + 8.0 + tile + 10.0 - 6.0, y: r.y + (self.list.row - 1.0 - 28.0) / 2.0, width: (c.size - c.name - tile - 24.0).max(80.0), height: 28.0 }
             }
             Mode::Grid => Rectangle { x: r.x - 6.0, y: r.y + 10.0 + self.tile + 6.0, width: r.width + 12.0, height: 26.0 },
         }
@@ -198,6 +224,16 @@ pub struct Columns {
     pub modified: f32,
     pub kind: f32,
     pub end: f32,
+}
+
+/// The chooser's columns: Name 58 %, Size 16 %, Modified 26 % (no Kind: `kind` is the right edge).
+pub fn columns_for(b: Rectangle, chooser: bool) -> Columns {
+    if !chooser {
+        return columns(b);
+    }
+    let size = b.x + (b.width * 0.58).round();
+    let modified = size + (b.width * 0.16).round();
+    Columns { name: b.x, size, modified, kind: b.x + b.width, end: b.x + b.width }
 }
 
 pub fn columns(b: Rectangle) -> Columns {
@@ -248,13 +284,14 @@ pub struct FileView<'a, Message> {
     drag_over: Option<Point>,
     dragging: bool,
     cut: Option<&'a HashSet<u32>>,
+    chooser: Option<ChooserLook<'a>>,
     geom: Rc<Cell<Geom>>,
     on_event: Box<dyn Fn(ViewEvent) -> Message + 'a>,
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn file_view<'a, Message>(listing: &'a Listing, tokens: &'a Tokens, thumbs: &'a HashMap<u32, Thumb>, specials: &'a HashMap<u32, Special>, mode: Mode, tile: f32, geom: Rc<Cell<Geom>>, on_event: impl Fn(ViewEvent) -> Message + 'a) -> FileView<'a, Message> {
-    FileView { listing, tokens, thumbs, specials, mode, tile, focused: true, reveal: (0, None), renaming: None, drag_over: None, dragging: false, cut: None, geom, on_event: Box::new(on_event) }
+    FileView { listing, tokens, thumbs, specials, mode, tile, focused: true, reveal: (0, None), renaming: None, drag_over: None, dragging: false, cut: None, chooser: None, geom, on_event: Box::new(on_event) }
 }
 
 impl<'a, Message> FileView<'a, Message> {
@@ -280,6 +317,21 @@ impl<'a, Message> FileView<'a, Message> {
     pub fn cut(mut self, c: Option<&'a HashSet<u32>>) -> Self {
         self.cut = c;
         self
+    }
+    /// The file chooser's list and its inert items / check boxes (§6).
+    pub fn chooser(mut self, look: ChooserLook<'a>) -> Self {
+        self.chooser = Some(look);
+        self
+    }
+    fn list_metrics(&self) -> ListMetrics {
+        if self.chooser.is_some() {
+            ListMetrics::CHOOSER
+        } else {
+            ListMetrics::FILES
+        }
+    }
+    fn disabled(&self, idx: u32) -> bool {
+        self.chooser.as_ref().is_some_and(|c| c.disabled.contains(&idx))
     }
 }
 
@@ -314,6 +366,7 @@ struct State {
     cell_w: f32,
     cell_h: f32,
     tile: f32,
+    list: ListMetrics,
     content_h: f32,
     /// the items' entrance: when this folder was first drawn, and the first position shown then
     born: Option<Instant>,
@@ -342,7 +395,7 @@ impl State {
     }
     fn top(&self, b: Rectangle) -> f32 {
         match self.mode {
-            Mode::List => b.y + HEADER_H,
+            Mode::List => b.y + self.list.header,
             Mode::Grid => b.y + GRID_PAD,
         }
     }
@@ -352,7 +405,7 @@ impl State {
         drawn_offset(&self.phys)
     }
     fn geom(&self, b: Rectangle, count: usize) -> Geom {
-        Geom { bounds: b, offset: self.offset(), mode: self.mode, cols: self.cols, cell_w: self.cell_w, cell_h: self.cell_h, tile: self.tile, count }
+        Geom { bounds: b, offset: self.offset(), mode: self.mode, cols: self.cols, cell_w: self.cell_w, cell_h: self.cell_h, tile: self.tile, count, list: self.list }
     }
     /// Entrance progress of the item at `pos` (0 hidden .. 1 in place).
     fn enter(&self, pos: usize, now: Instant) -> f32 {
@@ -383,12 +436,13 @@ impl<'a, Message> FileView<'a, Message> {
     fn metrics(&self, st: &mut State, size: Size) {
         let count = self.listing.order.len();
         st.tile = self.tile;
+        st.list = self.list_metrics();
         match st.mode {
             Mode::List => {
                 st.cols = 1;
                 st.cell_w = size.width;
-                st.cell_h = ROW_H;
-                st.content_h = HEADER_H + count as f32 * ROW_H + 8.0;
+                st.cell_h = st.list.row;
+                st.content_h = st.list.header + count as f32 * st.list.row + 8.0;
             }
             Mode::Grid => {
                 let (cols, cw) = grid_columns(size.width, self.tile);
@@ -412,7 +466,7 @@ impl<'a, Message> FileView<'a, Message> {
         let r = Rectangle { x: a.x.min(c.x), y: a.y.min(c.y), width: (a.x - c.x).abs(), height: (a.y - c.y).abs() };
         let n = self.listing.order.len();
         let (first, last) = match st.mode {
-            Mode::List => (((r.y - g.top()) / ROW_H).floor().max(0.0) as usize, ((r.y + r.height - g.top()) / ROW_H).ceil().max(0.0) as usize),
+            Mode::List => (((r.y - g.top()) / g.list.row).floor().max(0.0) as usize, ((r.y + r.height - g.top()) / g.list.row).ceil().max(0.0) as usize),
             Mode::Grid => {
                 let r0 = ((r.y - g.top()) / g.pitch()).floor().max(0.0) as usize;
                 let r1 = ((r.y + r.height - g.top()) / g.pitch()).ceil().max(0.0) as usize;
@@ -473,6 +527,7 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
             cell_w: cell_for(TILE).0,
             cell_h: cell_for(TILE).1,
             tile: self.tile,
+            list: self.list_metrics(),
             content_h: 0.0,
             born: None,
             born_first: 0,
@@ -583,9 +638,9 @@ impl<'a, Message> Widget<Message, iced::Theme, R> for FileView<'a, Message> {
                     eprintln!("minice-files trace: view press at {:?} over={:?}", cursor.position(), over);
                 }
                 let Some(p) = over else { return };
-                if p.y < b.y + HEADER_H && st.mode == Mode::List {
+                if p.y < b.y + st.list.header && st.mode == Mode::List {
                     // column header: sort
-                    let c = columns(b);
+                    let c = columns_for(b, st.list.chooser);
                     let key = if p.x < c.size {
                         SortKey::Name
                     } else if p.x < c.modified {
@@ -830,8 +885,8 @@ fn visible_range(st: &State, b: Rectangle, count: usize) -> (usize, usize) {
     let h = b.height;
     match st.mode {
         Mode::List => {
-            let first = (off / ROW_H).floor() as usize;
-            let last = (((off + h) / ROW_H).ceil() as usize + 1).min(count);
+            let first = (off / st.list.row).floor() as usize;
+            let last = (((off + h) / st.list.row).ceil() as usize + 1).min(count);
             (first.min(count), last)
         }
         Mode::Grid => {
@@ -885,6 +940,9 @@ impl<'a, Message> FileView<'a, Message> {
         }
         if self.cut.map(|c| c.contains(&idx)).unwrap_or(false) {
             a *= 0.45;
+        }
+        if self.disabled(idx) {
+            a *= 0.36;
         }
         a
     }
@@ -1026,11 +1084,14 @@ impl<'a, Message> FileView<'a, Message> {
         let t = self.tokens;
         let count = self.listing.order.len();
         let off = st.offset();
-        let top = b.y + HEADER_H;
-        let rows = Rectangle { x: b.x, y: top, width: b.width, height: (b.height - HEADER_H).max(0.0) };
-        let first = (off / ROW_H).floor().max(0.0) as usize;
-        let last = (((off + rows.height) / ROW_H).ceil() as usize + 1).min(count);
-        let c = columns(b);
+        let lm = st.list;
+        let (row_h, header_h) = (lm.row, lm.header);
+        let top = b.y + header_h;
+        let rows = Rectangle { x: b.x, y: top, width: b.width, height: (b.height - header_h).max(0.0) };
+        let first = (off / row_h).floor().max(0.0) as usize;
+        let last = (((off + rows.height) / row_h).ceil() as usize + 1).min(count);
+        let c = columns_for(b, lm.chooser);
+        let checks = self.chooser.as_ref().is_some_and(|c| c.checks);
         let target = self.drop_target(st, b);
         let muted = with_alpha(t.muted, t.muted.a * alpha);
         r.with_layer(rows, |r| {
@@ -1047,27 +1108,44 @@ impl<'a, Message> FileView<'a, Message> {
                 let e = self.listing.entry(idx);
                 let sel = self.selected(idx);
                 let (ha, sa) = st.anim(idx, sel);
-                let y = top + pos as f32 * ROW_H - off + 8.0 * (1.0 - enter);
-                let row = Rectangle { x: b.x, y, width: b.width, height: ROW_H - 1.0 };
+                let y = top + pos as f32 * row_h - off + 8.0 * (1.0 - enter);
+                let row = Rectangle { x: b.x, y, width: b.width, height: row_h - 1.0 };
+                let ha = if self.disabled(idx) { 0.0 } else { ha };
                 let back = if target == Some(idx) { t.accent_at(0.22) } else { t.white((0.04 * ha).max(0.10 * sa)) };
                 if back.a > 0.002 {
                     r.fill_quad(Quad { bounds: row, ..Default::default() }, with_alpha(back, back.a * a));
                 }
-                r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: y + ROW_H - 1.0, width: b.width, height: 1.0 }, ..Default::default() }, t.white(0.05 * a));
+                r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: y + row_h - 1.0, width: b.width, height: 1.0 }, ..Default::default() }, t.white(0.05 * a));
                 let ia = self.item_alpha(idx) * a;
-                let cy = y + (ROW_H - 1.0) / 2.0;
-                let tile = Rectangle { x: c.name + 18.0, y: (cy - LIST_TILE / 2.0).round(), width: LIST_TILE, height: LIST_TILE };
-                self.draw_tile(r, idx, tile, 7.0, 14.0, ia, false, now, rows, &mut edges, &mut glyphs);
+                let cy = y + (row_h - 1.0) / 2.0;
+                let mut tx0 = c.name + if lm.chooser { 14.0 } else { 18.0 };
+                if checks && !e.is_dir() {
+                    check_box(r, t, Rectangle { x: tx0, y: (cy - 9.0).round(), width: 18.0, height: 18.0 }, sa, ia);
+                }
+                if checks {
+                    tx0 += 28.0;
+                }
+                let tile = Rectangle { x: tx0, y: (cy - lm.tile / 2.0).round(), width: lm.tile, height: lm.tile };
+                self.draw_tile(r, idx, tile, lm.tile_r, 14.0, ia, false, now, rows, &mut edges, &mut glyphs);
                 if self.renaming != Some(idx) {
-                    let tx = tile.x + LIST_TILE + 10.0;
+                    let tx = tile.x + lm.tile + 10.0;
                     let avail = c.size - 12.0 - tx;
                     let name = st.fitter.borrow_mut().middle::<P>(e.shown_name(), avail, 14.0, SANS);
                     texts.push((text_spec(name, avail + 8.0, alignment::Horizontal::Left, 14.0, SANS), Point::new(tx, cy), with_alpha(t.ink, t.ink.a * ia)));
                 }
                 let sc = with_alpha(t.muted, t.muted.a * ia);
-                let size = if e.is_dir() { "\u{2014}".to_string() } else { crate::places::human_size(e.size) };
+                let size = match (e.is_dir(), self.chooser.as_ref()) {
+                    (true, Some(ch)) => ch.counts.get(&idx).map(|n| if *n == 1 { "1 item".to_string() } else { format!("{n} items") }).unwrap_or_default(),
+                    (true, None) => "\u{2014}".to_string(),
+                    (false, _) => crate::places::human_size(e.size),
+                };
                 texts.push((text_spec(size, c.modified - c.size - 24.0, alignment::Horizontal::Right, 13.0, SANS), Point::new(c.modified - 12.0, cy), sc));
                 let date = date_text(e.mtime);
+                if lm.chooser {
+                    // Modified right-aligned, no Kind
+                    texts.push((text_spec(date, c.end - c.modified - 26.0, alignment::Horizontal::Right, 13.0, SANS), Point::new(c.end - 14.0, cy), sc));
+                    continue;
+                }
                 texts.push((text_spec(date, c.kind - c.modified - 24.0, alignment::Horizontal::Left, 13.0, SANS), Point::new(c.modified + 12.0, cy), sc));
                 let kind = e.kind.label_for(&e.name, e.is_dir());
                 let kw = c.end - c.kind - 30.0;
@@ -1083,21 +1161,30 @@ impl<'a, Message> FileView<'a, Message> {
             }
         });
         // the sticky header (drawn last: rows scroll under it), with the pane's rounded top corners
-        let hb = Rectangle { x: b.x, y: b.y, width: b.width, height: HEADER_H };
+        let hb = Rectangle { x: b.x, y: b.y, width: b.width, height: header_h };
         r.with_layer(hb, |r| {
             let shade = if t.dark { Color { a: 0.28 * alpha, ..Color::BLACK } } else { t.white(0.05 * alpha) };
             let radius = iced::border::Radius { top_left: 16.0, top_right: 16.0, bottom_right: 0.0, bottom_left: 0.0 };
             r.fill_quad(Quad { bounds: hb, border: Border { radius, ..Default::default() }, ..Default::default() }, with_alpha(t.bg, 0.55 * alpha));
             r.fill_quad(Quad { bounds: hb, border: Border { radius, ..Default::default() }, ..Default::default() }, shade);
-            r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: b.y + HEADER_H - 1.0, width: b.width, height: 1.0 }, ..Default::default() }, t.white(0.08 * alpha));
+            r.fill_quad(Quad { bounds: Rectangle { x: b.x, y: b.y + header_h - 1.0, width: b.width, height: 1.0 }, ..Default::default() }, t.white(if lm.chooser { 0.07 } else { 0.08 } * alpha));
             let s = self.listing.sort;
-            let cy = b.y + HEADER_H / 2.0;
-            for (key, title, x, w, right) in [
-                (SortKey::Name, "Name", c.name + 18.0, c.size - c.name - 30.0, false),
-                (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
-                (SortKey::Modified, "Modified", c.modified + 12.0, c.kind - c.modified - 24.0, false),
-                (SortKey::Kind, "Kind", c.kind + 12.0, c.end - c.kind - 30.0, false),
-            ] {
+            let cy = b.y + header_h / 2.0;
+            let heads: &[(SortKey, &str, f32, f32, bool)] = if lm.chooser {
+                &[
+                    (SortKey::Name, "Name", c.name + 14.0, c.size - c.name - 26.0, false),
+                    (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
+                    (SortKey::Modified, "Modified", c.modified + 12.0, c.end - c.modified - 26.0, true),
+                ]
+            } else {
+                &[
+                    (SortKey::Name, "Name", c.name + 18.0, c.size - c.name - 30.0, false),
+                    (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
+                    (SortKey::Modified, "Modified", c.modified + 12.0, c.kind - c.modified - 24.0, false),
+                    (SortKey::Kind, "Kind", c.kind + 12.0, c.end - c.kind - 30.0, false),
+                ]
+            };
+            for &(key, title, x, w, right) in heads {
                 let active = s.key == key;
                 let col = if active { with_alpha(t.ink, t.ink.a * alpha) } else { muted };
                 let tx = if right { x + w } else { x };
@@ -1107,11 +1194,20 @@ impl<'a, Message> FileView<'a, Message> {
                 if active {
                     let tw = st.fitter.borrow_mut().width::<P>(title, 12.0, MEDIUM);
                     let ax = if right { x + w - tw - 18.0 } else { x + tw + 6.0 };
-                    let d = if s.ascending { glyph::SORT_DOWN } else { glyph::SORT_UP };
+                    // the chooser's mockup points up for ascending (Files' points down)
+                    let d = if s.ascending != lm.chooser { glyph::SORT_DOWN } else { glyph::SORT_UP };
                     glyph::draw(r, d, 1.8, Rectangle { x: ax, y: cy - 6.0, width: 12.0, height: 12.0 }, 12.0, col);
                 }
             }
         });
+    }
+}
+
+/// The chooser's check box (18, radius 6): a 1.5 px ring, or the accent with a tick as it fills (`on` 0..1).
+fn check_box(r: &mut R, t: &Tokens, b: Rectangle, on: f32, a: f32) {
+    r.fill_quad(Quad { bounds: b, border: Border { radius: 6.0.into(), width: 1.5 * (1.0 - on), color: t.white(0.32 * a) }, ..Default::default() }, with_alpha(t.accent, on * a));
+    if on > 0.01 {
+        glyph::draw(r, glyph::CHECK, 2.4, b, 12.0, with_alpha(t.on_accent, on * a));
     }
 }
 
@@ -1191,7 +1287,7 @@ mod tests {
 
     #[test]
     fn geom_hit_and_rects_roundtrip() {
-        let g = Geom { bounds: Rectangle { x: 200.0, y: 52.0, width: 700.0, height: 500.0 }, offset: 30.0, mode: Mode::List, cols: 1, cell_w: 700.0, cell_h: ROW_H, tile: TILE, count: 100 };
+        let g = Geom { bounds: Rectangle { x: 200.0, y: 52.0, width: 700.0, height: 500.0 }, offset: 30.0, mode: Mode::List, cols: 1, cell_w: 700.0, cell_h: ROW_H, tile: TILE, count: 100, list: ListMetrics::FILES };
         for pos in [0usize, 1, 5, 17] {
             let r = g.item_rect(pos);
             let c = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);

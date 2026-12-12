@@ -16,6 +16,9 @@ use minice_glass::frame;
 
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
+        if self.chooser.is_some() {
+            return self.chooser_view();
+        }
         if self.listing.gen <= 1 && self.listing.entries.is_empty() {
             if let Some(ms) = crate::ui::file_view::trace_ms() {
                 eprintln!("minice-files trace: view {ms:.1} ms after start");
