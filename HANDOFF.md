@@ -2,7 +2,7 @@
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 81, glass 50, vendored iced_tiny_skia 9 (`cargo test -p iced_tiny_skia` in glass), all green; clippy clean.
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 99, glass 56, vendored iced_tiny_skia 9 (`cargo test -p iced_tiny_skia` in glass), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -44,7 +44,27 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
   (focused or not). Measure: utime+stime of /proc/PID/stat over 10 s; wakeups: `voluntary_ctxt_switches` of the main task.
 - keep_own_frame race (glass): kwinrc's Exclusions is read, extended and written under a flock beside kwinrc.
 
+- Previews (owner, 2026-12-11): cache first, then own decode, then system thumbnailers (src/thumbnailers.rs) and
+  pdftoppm; rounded tiles (glass vendored renderer), PDF top crop, video play badge, .desktop = app icon without the
+  tile (glass `icons`). `tools/preview-fixture.sh`; `docs/screenshots/previews-{grid,list}.png`.
+- Information panel slides out like it slides in, the pane widens with it (glass `reveal`); `docs/screenshots/info-*.png`.
+- Context menus on sidebar rows, tabs, empty space, Trash (Empty Trash asks); Unmount/Eject for removable disks via
+  udisksctl (`devices::DiskControl`, mocked in tests); a Properties window for disks and files/folders
+  (src/properties.rs, src/view/properties.rs). Script commands: `place-menu NAME X Y`, `tab-menu I X Y`,
+  `context-bg X Y`, `props`, `place-props NAME`. `docs/screenshots/menu-*.png`. NOTE for session shots: put
+  `cd DIR` in the script (extra args of session-shot.sh go to vfiles, not to Files).
+
 ## Left, in priority order
+0. Installer requests (coordinator, 2026-12-11), not started:
+   a. `install.sh` must also copy `uninstall.sh` to `~/.local/share/minice-files/` (removal without the repo).
+   b. Drop the `wgpu` feature from Cargo.toml if unused (stripped binary 26 MB vs Monitor 15 MB). main.rs forces
+      `ICED_BACKEND=tiny-skia` unless the env sets it, so wgpu is only a fallback someone can ask for; check nothing
+      else needs it, drop it, compare sizes.
+0b. Not proven live: Unmount/Eject on a real removable disk (none in the session; never click it in a session: it
+   reaches the real system bus). Folder previews ("a hint of the content") not done. The Properties tile could show
+   the file's thumbnail. Monitor has its own copy of the icon lookup (src/data/desktop.rs): move it to glass `icons`.
+   The watcher's inotify thread still receives IN_OPEN floods (notify 8 hard-codes the mask; 0.1 % CPU on ~ with
+   agents' git): the `inotify` crate with a mask without OPEN would end it.
 1. FileManager1 ignores the caller's `startup_id` (an XDG activation token): winit cannot activate an existing window
    with a foreign token, so a running Files is raised with `window::gain_focus` only (KWin may just flash it).
 2. minice-monitor should call `minice_glass::kwin_effects::keep_own_frame("org.minice.Monitor")` at start (its
