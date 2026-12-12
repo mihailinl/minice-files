@@ -11,7 +11,8 @@ trap 'kill "${pids[@]}" 2>/dev/null; rm -f "$bus"' EXIT TERM INT
 dbus-daemon --session --address="unix:path=$bus" --nofork --nopidfile & pids+=($!)
 for _ in $(seq 50); do [[ -S $bus ]] && break; sleep 0.1; done
 [[ $script == - ]] || export MINICE_FILES_SCRIPT=$script
-DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" XDG_STATE_HOME="$HOME/.local/state" "$bin" --portal & pids+=($!)
+# the fixture's launchers name the asking apps in the header
+DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" XDG_STATE_HOME="$HOME/.local/state" XDG_DATA_HOME="$HOME/.local/share" "$bin" --portal & pids+=($!)
 sleep 0.3
 DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" python3 "$here/portal-client.py" impl "$@" >"$out" & pids+=($!)
 wait "${pids[2]}"

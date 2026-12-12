@@ -367,7 +367,11 @@ fn field_input(t: &Tokens) -> impl Fn(&Theme, text_input::Status) -> text_input:
 
 /// A removable chip: the file's name and a ×.
 fn chip<'a>(p: &std::path::Path, t: &Tokens) -> Element<'a, Message> {
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // 170 wide at most: ~20 characters of 12 px Geist, then an ellipsis
+    if name.chars().count() > 20 {
+        name = name.chars().take(19).collect::<String>() + "\u{2026}";
+    }
     let (fill, muted) = (t.field, t.muted);
     let x = button(glyph::icon(glyph::CLOSE, 12.0, 1.8, muted)).padding(2).on_press(c(Msg::Unpick(p.to_path_buf()))).style(|_: &Theme, _| button::Style::default());
     container(row![label(name, 12.0, t.ink).width(Length::Shrink), x].spacing(6).align_y(Alignment::Center))

@@ -6,6 +6,7 @@
 #   tools/portal-session-test.sh SESSION portal   install.sh --file-dialogs into the SESSION's own XDG dirs, restart
 #                                                 the session's xdg-desktop-portal, then org.freedesktop.portal.Desktop
 #                                                 OpenFile / SaveFile round trips; uninstall.sh --file-dialogs after
+# Keys: type-to-select picks a file, Enter accepts (Open, Folder, Save several), the name field's Enter saves.
 # Env: MINICE_FILES_BIN (default $CARGO_TARGET_DIR/debug/minice-files), SHOTS=DIR (a session screenshot of every
 # dialog before it is answered). Files are written only under ~/buildfs/tmp/files-test-portal.*; exit 0 = pass.
 set -euo pipefail
@@ -19,7 +20,7 @@ bin=${MINICE_FILES_BIN:-${CARGO_TARGET_DIR:-$here/target}/debug/minice-files}
 export TMPDIR=${TMPDIR:-$HOME/buildfs/tmp}
 fix=$(mktemp -d "$HOME/buildfs/tmp/files-test-portal.XXXXXX")
 mkdir -p "$fix/docs" "$fix/out" "$fix/shim/release"
-touch "$fix/docs/picked" "$fix/docs/other" "$fix/docs/report"
+touch "$fix/docs/picked" "$fix/docs/other" "$fix/docs/report" "$fix/docs/notes.txt"
 client=$here/tools/portal-client.py
 pids=()
 cleanup() {
@@ -66,10 +67,11 @@ if [[ $what == bus ]]; then
   sleep 0.5
   h=/org/freedesktop/portal/desktop/request/1_1
   ask "type picked key 28" '"code": 0|"uris": ["file://'"$fix"'/docs/picked"]' impl OpenFile $h/a folder="$fix/docs"
-  ask "key 28" '"code": 0|"uris": ["file://'"$fix"'/docs/report"]' impl SaveFile $h/b folder="$fix/docs" name=report
+  # an existing name: Save asks first, Enter on the sheet replaces
+  ask "key 28 wait 600 key 28" '"code": 0|"uris": ["file://'"$fix"'/docs/report"]' impl SaveFile $h/b folder="$fix/docs" name=report
   ask "key 28" '"code": 0|"uris": ["file://'"$fix"'/out"]' impl OpenFile $h/c folder="$fix/out" directory=1
   ask "key 28" '"code": 0|"file://'"$fix"'/out/one.txt"|"file://'"$fix"'/out/two.txt"' impl SaveFiles $h/d folder="$fix/out" files=one.txt,two.txt
-  ask "type picked key 28" '"code": 0|"choices": [["enc", "latin1"], ["ro", "true"]]|"current_filter": ["Text", [[0, "*.txt"]]]' \
+  ask "type notes key 28" '"code": 0|"uris": ["file://'"$fix"'/docs/notes.txt"]|"choices": [["enc", "latin1"], ["ro", "true"]]|"current_filter": ["Text", [[0, "*.txt"]]]' \
     impl OpenFile $h/e folder="$fix/docs" filter=Text:*.txt filter=All:* choice=enc:Encoding:utf8/latin1:latin1 choice=ro:Read\ only::true
   ask "type picked key 1" '"code": 1' impl OpenFile $h/f folder="$fix/docs"
   # the app closes its request while the dialog is open

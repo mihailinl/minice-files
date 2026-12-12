@@ -28,7 +28,8 @@ m=64
 px() { python3 -c "print(round($1 * $SCALE))"; }
 magick "$full" -crop "$(px $((w + 2 * m)))x$(px $((h + 2 * m)))+$(px $((x - m)))+$(px $((y - m)))" +repage -resize "$((w + 2 * m))x$((h + 2 * m))!" "$OUT/$name.png"
 rm -f "$full"
-"$VD/vinput.sh" "$session" key 1 >/dev/null 2>&1 || true
+# Escape twice: a sheet first, then the dialog
+"$VD/vinput.sh" "$session" key 1 wait 300 key 1 >/dev/null 2>&1 || true
 sleep 1
 "$here/vrun.sh" "$session" files stop
 echo "$OUT/$name.png"

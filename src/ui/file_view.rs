@@ -1130,7 +1130,8 @@ impl<'a, Message> FileView<'a, Message> {
                 if self.renaming != Some(idx) {
                     let tx = tile.x + lm.tile + 10.0;
                     let avail = c.size - 12.0 - tx;
-                    let name = st.fitter.borrow_mut().middle::<P>(e.shown_name(), avail, 14.0, SANS);
+                    // the chooser's mockup cuts names at the end, Files' in the middle
+                    let name = if lm.chooser { st.fitter.borrow_mut().end::<P>(e.shown_name(), avail, 14.0, SANS) } else { st.fitter.borrow_mut().middle::<P>(e.shown_name(), avail, 14.0, SANS) };
                     texts.push((text_spec(name, avail + 8.0, alignment::Horizontal::Left, 14.0, SANS), Point::new(tx, cy), with_alpha(t.ink, t.ink.a * ia)));
                 }
                 let sc = with_alpha(t.muted, t.muted.a * ia);
@@ -1139,7 +1140,9 @@ impl<'a, Message> FileView<'a, Message> {
                     (true, None) => "\u{2014}".to_string(),
                     (false, _) => crate::places::human_size(e.size),
                 };
-                texts.push((text_spec(size, c.modified - c.size - 24.0, alignment::Horizontal::Right, 13.0, SANS), Point::new(c.modified - 12.0, cy), sc));
+                // right-aligned: a count wider than a narrow column ("214 items") grows to the left
+                let size_w = c.modified - c.size - 24.0 + if lm.chooser { 40.0 } else { 0.0 };
+                texts.push((text_spec(size, size_w, alignment::Horizontal::Right, 13.0, SANS), Point::new(c.modified - 12.0, cy), sc));
                 let date = date_text(e.mtime);
                 if lm.chooser {
                     // Modified right-aligned, no Kind

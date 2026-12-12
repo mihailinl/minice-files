@@ -55,6 +55,16 @@ impl Chooser for ProcessChooser {
     fn choose(&self, req: ChooserRequest, cancel: Cancel) -> BoxFuture<ChooserResult> {
         let mut cmd = Command::new(&self.program);
         cmd.args(&self.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        // a dialog whose service died has no one to answer to: it goes with the service. (Linux sends this when the
+        // spawning THREAD ends: here that is zbus's executor thread, which lives as long as the connection.)
+        // SAFETY: prctl is async-signal-safe and touches only the child.
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            cmd.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
         Box::pin(async move {
             let mut child = match cmd.spawn() {
                 Ok(c) => c,

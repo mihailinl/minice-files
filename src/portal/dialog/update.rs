@@ -48,6 +48,11 @@ impl App {
         self.chooser.as_deref()
     }
 
+    /// An item this chooser cannot take (Files' type-to-select skips it).
+    pub(crate) fn chooser_disabled(&self, idx: u32) -> bool {
+        self.chooser.as_ref().is_some_and(|c| c.disabled.contains(&idx))
+    }
+
     /// Boot work for a chooser window: the preview panel only where the variant has one, list view, the name field
     /// focused with its stem selected.
     pub(crate) fn chooser_boot(&mut self) -> Task<Message> {
@@ -120,6 +125,10 @@ impl App {
 
     fn chooser_accept(&mut self) -> Task<Message> {
         let Some(ui) = self.chooser.as_ref() else { return Task::none() };
+        // Enter on the Replace sheet presses its filled button (the user already chose this name once)
+        if ui.replace.is_some() {
+            return self.chooser_msg(Msg::Replace(true));
+        }
         let sel = self.chooser_selection();
         let a = accept(ui.variant, &self.listing.dir, &sel, &ui.name, |p| std::fs::metadata(p).ok().map(|m| m.is_dir()));
         self.chooser_act(a)

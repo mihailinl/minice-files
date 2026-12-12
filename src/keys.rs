@@ -157,7 +157,7 @@ impl App {
                     self.typeahead.0.push_str(&t.to_lowercase());
                     self.typeahead.1 = Instant::now();
                     let prefix = self.typeahead.0.clone();
-                    if let Some(&idx) = self.listing.order.iter().find(|&&i| self.listing.entry(i).name.to_lowercase().starts_with(&prefix)) {
+                    if let Some(&idx) = self.listing.order.iter().find(|&&i| !self.chooser_disabled(i) && self.listing.entry(i).name.to_lowercase().starts_with(&prefix)) {
                         self.select_only(idx);
                         self.reveal_idx(idx);
                     }

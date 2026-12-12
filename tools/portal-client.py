@@ -10,7 +10,7 @@
 METHOD: OpenFile | SaveFile | SaveFiles. Options: folder=PATH (current_folder), file=PATH (current_file),
 name=NAME (current_name), files=a,b (SaveFiles), multiple=1, directory=1, label=TEXT (accept_label),
 filter=NAME:GLOB[,GLOB] (repeatable; the first is current_filter), choice=ID:LABEL:opt1/opt2:INITIAL (repeatable;
-no options = a check box), parent=wayland:HANDLE. The bus is $DBUS_SESSION_BUS_ADDRESS.
+no options = a check box), parent=wayland:HANDLE, app=APP_ID (impl only), title=TEXT. The bus is $DBUS_SESSION_BUS_ADDRESS.
 """
 import json
 import sys
@@ -21,6 +21,8 @@ from gi.repository import GLib
 
 IMPL = "org.freedesktop.impl.portal.desktop.minice"
 OBJ = "/org/freedesktop/portal/desktop"
+APP_ID = "org.minice.PortalTest"
+TITLE = None
 
 
 def ay(s):
@@ -28,6 +30,7 @@ def ay(s):
 
 
 def options(args):
+    global APP_ID, TITLE
     o, filters, choices, parent = {}, [], [], ""
     for a in args:
         k, _, v = a.partition("=")
@@ -52,6 +55,10 @@ def options(args):
             choices.append(dbus.Struct((cid, label, dbus.Array(pairs, signature="(ss)"), initial)))
         elif k == "parent":
             parent = v
+        elif k == "app":
+            APP_ID = v
+        elif k == "title":
+            TITLE = v
         else:
             sys.exit(f"unknown option {k}")
     if filters:
@@ -94,7 +101,7 @@ def main():
         handle = sys.argv[3]
         o, parent = options(sys.argv[4:])
         fc = dbus.Interface(bus.get_object(IMPL, OBJ), "org.freedesktop.impl.portal.FileChooser")
-        code, results = getattr(fc, method)(dbus.ObjectPath(handle), "org.minice.PortalTest", parent, "Portal test " + method, o, timeout=600)
+        code, results = getattr(fc, method)(dbus.ObjectPath(handle), APP_ID, parent, TITLE if TITLE is not None else "Portal test " + method, o, timeout=600)
         answer(code, results)
     elif mode == "portal":
         o, parent = options(sys.argv[3:])
@@ -110,7 +117,7 @@ def main():
 
         bus.add_signal_receiver(on_response, "Response", "org.freedesktop.portal.Request", "org.freedesktop.portal.Desktop", path)
         fc = dbus.Interface(bus.get_object("org.freedesktop.portal.Desktop", OBJ), "org.freedesktop.portal.FileChooser")
-        got = getattr(fc, method)(parent, "Round trip " + method, o)
+        got = getattr(fc, method)(parent, TITLE if TITLE is not None else "Round trip " + method, o)
         assert str(got) == path, (got, path)
         GLib.timeout_add_seconds(120, loop.quit)
         loop.run()
