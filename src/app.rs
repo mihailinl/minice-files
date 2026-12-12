@@ -1506,15 +1506,23 @@ impl App {
         Subscription::batch(subs)
     }
 
-    /// Something in the window chrome is moving (panel, menu, toast, the progress sheen).
+    /// Something in the window chrome is moving (panel, menu, toast sliding): the app then rebuilds the view every
+    /// frame. A running copy is not such a thing: its toast's text follows the 100 ms `Tick`, and its bar's sheen
+    /// redraws itself (`ui::progress`) without a rebuild.
     pub fn animating(&self, now: Instant) -> bool {
-        if motion::reduced() {
-            return false;
-        }
-        let menu = self.context.as_ref().map(|c| now.saturating_duration_since(c.opened) < crate::view::overlays::MENU_IN).unwrap_or(false);
-        self.motion.info.running(now) || self.motion.toast.running(now) || menu || (self.toast_job().is_some() && self.motion.toast.target() > 0.0)
+        let menu_opened = self.context.as_ref().map(|c| c.opened);
+        chrome_moving(&self.motion, menu_opened, motion::reduced(), now)
     }
 
+}
+
+/// [`App::animating`] without the app: the info panel or the toast is sliding, or a menu is fading in.
+fn chrome_moving(m: &Motion, menu_opened: Option<Instant>, reduced: bool, now: Instant) -> bool {
+    if reduced {
+        return false;
+    }
+    let menu = menu_opened.is_some_and(|t| now.saturating_duration_since(t) < crate::view::overlays::MENU_IN);
+    m.info.running(now) || m.toast.running(now) || menu
 }
 
 pub(crate) fn trace_on() -> bool {
@@ -1599,6 +1607,21 @@ mod tests {
         assert!(matches!(drop_job(&th, a.clone(), "/x".into(), DropHow::Auto), Some(JobKind::Drop { .. })));
         assert!(drop_job(&th, a.clone(), "/h".into(), DropHow::Auto).is_none());
         assert!(drop_job(&th, vec!["/h/d".into()], "/h/d".into(), DropHow::Copy).is_none());
+    }
+
+    #[test]
+    fn a_shown_copy_toast_does_not_rebuild_the_view_every_frame() {
+        let t0 = Instant::now();
+        let mut m = Motion { info: Tween::new(1.0, Duration::from_millis(300)), toast: Tween::new(0.0, Duration::from_millis(320)) };
+        let t1 = t0 + Duration::from_secs(1);
+        assert!(!chrome_moving(&m, None, false, t1));
+        m.toast.set(1.0, t1);
+        assert!(chrome_moving(&m, None, false, t1 + Duration::from_millis(100)), "the toast slides in");
+        // shown: the copy may run for minutes, the frames stop
+        assert!(!chrome_moving(&m, None, false, t1 + Duration::from_secs(1)));
+        let t2 = t1 + Duration::from_secs(5);
+        assert!(chrome_moving(&m, Some(t2), false, t2 + Duration::from_millis(50)), "a menu fades in");
+        assert!(!chrome_moving(&m, Some(t2), true, t2 + Duration::from_millis(50)), "nothing moves with reduced motion");
     }
 
     #[test]

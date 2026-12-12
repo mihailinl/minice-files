@@ -270,7 +270,7 @@ fn copy_toast(app: &App, now: Instant) -> Option<Element<'_, Message>> {
     ]
     .spacing(12)
     .align_y(Alignment::Center);
-    let bar = progress::bar(pr.fraction(), t.accent, t.white(0.09), job.started);
+    let bar = progress::bar(pr.fraction(), t.accent, t.white(0.09), job.started, !paused);
     let style = floating(t, 18.0);
     let card = container(column![head, bar].spacing(12)).padding(14).width(TOAST_W).style(move |_| style);
     let right = app.win_size.width - app.pane_right() + 20.0;
