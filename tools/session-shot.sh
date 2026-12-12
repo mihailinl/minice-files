@@ -19,4 +19,9 @@ read -r x y w h <<<"$geo"
 m=64
 px() { python3 -c "print(round($1 * $SCALE))"; }
 magick "$full" -crop "$(px $((w + 2 * m)))x$(px $((h + 2 * m)))+$(px $((x - m)))+$(px $((y - m)))" +repage -resize "$((w + 2 * m))x$((h + 2 * m))!" "$OUT/$name.png"
+# the margin shows the session's desktop, whose icons are the owner's real Desktop folder: blur it past reading
+# (BLUR_MARGIN=0 keeps it sharp, e.g. for a menu that reaches past the window)
+if [[ ${BLUR_MARGIN:-1} != 0 ]]; then
+  magick "$OUT/$name.png" -blur 0x16 \( "$OUT/$name.png" -crop "${w}x$h+$m+$m" +repage \) -geometry "+$m+$m" -composite "$OUT/$name.png"
+fi
 echo "$OUT/$name.png"
