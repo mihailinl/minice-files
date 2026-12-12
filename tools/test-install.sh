@@ -44,6 +44,11 @@ echo "PASS install.sh / uninstall.sh copy"
 
 # --- file dialogs ---
 export XDG_CURRENT_DESKTOP=KDE
+# busctl is stubbed: the session bus must be told to reread its service files (ReloadConfig), and the test must not
+# talk to the real bus
+mkdir -p "$root/bin"
+printf '#!/bin/sh\necho "$*" >>"%s/busctl.log"\n' "$root" >"$root/bin/busctl"; chmod +x "$root/bin/busctl"
+export PATH=$root/bin:$PATH
 conf=$XDG_CONFIG_HOME/xdg-desktop-portal/kde-portals.conf
 portal=$XDG_DATA_HOME/xdg-desktop-portal/portals/minice.portal
 dsvc=$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.minice.service
@@ -58,6 +63,7 @@ mkdir -p "$(dirname "$conf")"
 printf '# my portals\n[preferred]\ndefault=kde;gtk\norg.freedesktop.impl.portal.FileChooser=gtk\norg.freedesktop.impl.portal.Secret=kwallet\n' >"$conf"
 cp -p "$conf" "$root/original.conf"
 MINICE_FILES_ALLOW_PLACEHOLDER=1 inst --file-dialogs
+grep -q 'ReloadConfig' "$root/busctl.log" 2>/dev/null || fail "--file-dialogs wrote a D-Bus service file but did not make the bus reread it (ReloadConfig)"
 [[ -f $portal ]] && grep -qx 'Interfaces=org.freedesktop.impl.portal.FileChooser' "$portal" || fail "no minice.portal"
 grep -qx 'DBusName=org.freedesktop.impl.portal.desktop.minice' "$portal" || fail "minice.portal names another bus name"
 grep -qx "Exec=$HOME/.local/bin/minice-files --portal" "$dsvc" || fail "no D-Bus service for the portal"

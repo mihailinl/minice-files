@@ -15,6 +15,13 @@
 #   ./install.sh [--default] [--file-dialogs [--restart-portal]] [--no-build]
 # Env: CARGO_TARGET_DIR (where cargo builds), XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_CURRENT_DESKTOP (KDE -> kde-portals.conf).
 set -euo pipefail
+
+# The session bus reads its service files once (dbus-broker): a service file written now is "not activatable" until
+# it is told to look again, so the portal's FileChooser call failed on the owner's desktop (2026-12-12).
+reload_bus() {
+  busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 ||
+    dbus-send --session --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+}
 here=$(cd "$(dirname "$0")" && pwd)
 default=0; build=1; dialogs=0; restart_portal=0
 for a in "$@"; do
@@ -69,6 +76,7 @@ if [[ $default == 1 ]]; then
   fi
   printf '[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=%s --service\n' "$bin_dir/minice-files" \
     >"$data/dbus-1/services/org.freedesktop.FileManager1.service"
+  reload_bus
   echo "Files is now the file manager for folders and \"Show in folder\" (uninstall.sh puts the previous one back)"
 fi
 
@@ -102,6 +110,7 @@ if [[ $dialogs == 1 ]]; then
     END { if (!done) { print "[preferred]"; print line } }' >"$conf.minice-new"
   mv "$conf.minice-new" "$conf"
   cp -p "$conf" "$backup/$desk-portals.conf.written"
+  reload_bus
   echo "file dialogs: apps using xdg-desktop-portal now get Minice's (uninstall.sh --file-dialogs switches them back)"
   if [[ $restart_portal == 1 ]]; then
     systemctl --user try-restart xdg-desktop-portal.service && echo "xdg-desktop-portal restarted"

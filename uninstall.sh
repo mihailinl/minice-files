@@ -6,6 +6,13 @@
 #   ./uninstall.sh [--file-dialogs], or $XDG_DATA_HOME/minice-files/uninstall.sh (install.sh puts a copy there)
 #   --file-dialogs   switch only the file dialogs off; Files stays installed
 set -euo pipefail
+
+# The session bus reads its service files once (dbus-broker): a service file written now is "not activatable" until
+# it is told to look again, so the portal's FileChooser call failed on the owner's desktop (2026-12-12).
+reload_bus() {
+  busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 ||
+    dbus-send --session --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 state=$data/minice-files
 svc=$data/dbus-1/services/org.freedesktop.FileManager1.service
@@ -39,6 +46,7 @@ dialogs_off() {
     fi
   done
   rm -rf "$backup"
+  reload_bus
   echo "file dialogs: back to the desktop's (restart xdg-desktop-portal or log out and in to apply it now)"
 }
 
