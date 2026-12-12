@@ -2,7 +2,8 @@
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 99, glass 56, vendored iced_tiny_skia 9 (`cargo test -p iced_tiny_skia` in glass), all green; clippy clean.
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 113 (+1 ignored: the session's fake
+UDisks2), glass 57, `tools/test-install.sh`, vendored iced_tiny_skia 9 (`cargo test -p iced_tiny_skia` in glass), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -29,7 +30,7 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
   still fading in (`docs/screenshots/reduced-motion.png`, motion on | off).
 - Clippy clean in both repos (was item 7), `--all-targets`.
 - README for the public (was item 3): screenshots regenerated with `tools/readme-shots.sh files`, build, install,
-  architecture map; `install.sh [--default]` / `uninstall.sh` (user-level), `assets/minice-files.svg`, LICENSE.
+  architecture map; `install.sh [--default]` / `uninstall.sh` (user-level), `assets/icons/`, LICENSE.
 - MiniceOS leftovers (was item 4): the minice-comp harness tools and the `cshot` script command deleted;
   opener.rs's apk installer / bridge paths removed (xdg-open only).
 - Show in folder: `src/filemanager1.rs` serves org.freedesktop.FileManager1 while Files runs (never takes the name
@@ -54,14 +55,44 @@ Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests
   `context-bg X Y`, `props`, `place-props NAME`. `docs/screenshots/menu-*.png`. NOTE for session shots: put
   `cd DIR` in the script (extra args of session-shot.sh go to vfiles, not to Files).
 
+- Lane 2026-12-11b (owner's asks):
+  - Disks through UDisks2 (`src/udisks/`, `src/volumes.rs`): removable drives that are not mounted and locked LUKS
+    containers show in Devices (lock glyph, "Locked / Not mounted · size"); a click mounts, a locked one asks its
+    passphrase (glass dialog: field, eye, Unlock/Cancel, "Wrong passphrase" line), then Unlock + Mount + open;
+    menu: Unlock…, Unmount, Lock, Eject (never for system partitions); live via UDisks signals; Properties say
+    "Encrypted (LUKS2), locked/unlocked". `Secret` zeroes the passphrase. The real client code is tested against a
+    fake UDisks2 on a private dbus-daemon (`udisks/fake.rs`); `tools/vfiles.sh` never gives a session the real
+    UDisks2 (`tools/fake-udisks.sh start` for screenshots: stick FAKE-KEYS-LUKS, passphrase "correct horse
+    battery"). HARD RULE kept: no Mount/Unmount/Unlock/Lock/Eject/PowerOff was ever called on a real device; the
+    owner's stick (MINICE-KEYS-LUKS, /dev/sdc, LUKS2 on the whole disk) waits for his own first unlock.
+    Shots: `docs/screenshots/udisks-*.png`.
+  - Devices = every real partition wherever mounted (buildfs in ~), named by its label; the root device's subvolumes
+    are "System" once; no ESP/loop/zram/snap/squashfs/binds (fixture: the owner's mountinfo, anonymised).
+  - Meters turn danger red at >= 90 % used (`places::nearly_full`, sidebar + Properties; refreshed after jobs).
+  - Square raster app icons (game launchers) get the tiles' corners in grid and list (`thumbs::full_bleed`);
+    `docs/screenshots/square-icons-*.png`.
+  - Idle CPU: no still-window loop in the session (0 wakeups focused/unfocused, pointer on tile/button), but a copy
+    toast (running or paused) rebuilt the view every 16 ms and its sheen took every display frame (260 Hz on the
+    owner's DP-1): now the text follows the 100 ms Tick, the sheen is capped at 30 fps and still when paused.
+    Paused 6.6 % / 335 wakeups/s -> 0.5 % / 51. Scrolling a 2400x1300 window at scale 1 costs 92-95 % of a core
+    (tiny-skia, 60 Hz virtual output): see Left.
+  - App id = launcher = icon = `org.minice.Files` (honey folder tile, hinted 16-48 px, `assets/icons/`); the dock
+    shows it (`docs/screenshots/dock-icon.png`); the kwinrc exclusion moves from `minice-files`
+    (glass `keep_own_frame_renamed`). install.sh installs the icons and copies uninstall.sh to
+    `~/.local/share/minice-files/`. wgpu dropped: stripped binary 27.1 MB -> 21.2 MB.
+
 ## Left, in priority order
-0. Installer requests (coordinator, 2026-12-11), not started:
-   a. `install.sh` must also copy `uninstall.sh` to `~/.local/share/minice-files/` (removal without the repo).
-   b. Drop the `wgpu` feature from Cargo.toml if unused (stripped binary 26 MB vs Monitor 15 MB). main.rs forces
-      `ICED_BACKEND=tiny-skia` unless the env sets it, so wgpu is only a fallback someone can ask for; check nothing
-      else needs it, drop it, compare sizes.
-0b. Not proven live: Unmount/Eject on a real removable disk (none in the session; never click it in a session: it
-   reaches the real system bus). Folder previews ("a hint of the content") not done. The Properties tile could show
+- Scrolling cost: ~93 % of a core at 60 Hz for a big window (software rendering every frame); on a 260 Hz screen it
+  cannot keep up. Options: profile the frame (no perf on this box; a sampling profiler or tracing spans), cache
+  rendered tiles, or a GPU renderer (wgpu would need the transparent-surface path checked on KWin).
+- winit 0.30.13 panics "failed to get pointer data" (seat/pointer/mod.rs:409) when pointer devices come and go
+  quickly (seen with vinput.sh run once per wheel step); a real mouse unplugged/replugged may hit it. Use one
+  vinput command per gesture in sessions; a winit patch or update would fix it.
+- xdg-toplevel-icon-v1: winit 0.30 does not implement it and owns the xdg_toplevel, so a run from the build dir
+  shows the generic icon until install.sh has put the .desktop in place.
+- Grid/list labels of .desktop launchers show the file name ("steam.desktop"), not the entry's Name=.
+
+0b. Not proven live: the real UDisks2 actions (only the fake bus; the owner does the first real unlock). Folder previews ("a hint of the content") not done. The Properties tile could show
    the file's thumbnail. Monitor has its own copy of the icon lookup (src/data/desktop.rs): move it to glass `icons`.
    The watcher's inotify thread still receives IN_OPEN floods (notify 8 hard-codes the mask; 0.1 % CPU on ~ with
    agents' git): the `inotify` crate with a mask without OPEN would end it.
