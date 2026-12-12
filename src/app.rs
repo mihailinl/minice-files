@@ -1675,8 +1675,8 @@ mod tests {
 
     #[test]
     fn the_chooser_rises_once_its_window_is_there() {
-        let t0 = Instant::now();
         let mut m = Motion::new(true);
+        let t0 = Instant::now() + Duration::from_secs(1);
         assert_eq!(m.risen(false, t0), 0.0, "drawn low and small until the window exists");
         assert_eq!(m.risen(true, t0), 1.0, "reduced motion: in place at once");
         assert!(!chrome_moving(&m, None, false, t0));
