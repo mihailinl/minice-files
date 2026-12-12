@@ -46,6 +46,12 @@ impl App {
             }
             return Task::none();
         }
+        if self.props.is_some() && self.conflicts.is_empty() && self.confirm_delete.is_none() {
+            if let Key::Named(Named::Escape | Named::Enter) = key {
+                return self.update(Message::CloseProps);
+            }
+            return Task::none();
+        }
         if self.confirm_delete.is_some() {
             match key {
                 Key::Named(Named::Escape) => return self.update(Message::ConfirmDelete(false)),

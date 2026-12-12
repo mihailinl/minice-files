@@ -4,6 +4,7 @@ pub mod header;
 pub mod info_panel;
 pub mod overlays;
 pub mod pane;
+pub mod properties;
 pub mod sidebar;
 pub mod style;
 

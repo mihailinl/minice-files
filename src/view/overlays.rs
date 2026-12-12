@@ -2,7 +2,8 @@
 //! flips left / up at the window's edge), the copy progress toast, the message toast, the conflict and delete
 //! dialogs, and the drag preview.
 use super::style::{bg, floating, icon_button, label, medium, pill, semibold};
-use crate::app::{App, ContextMenu, MenuAction, Message, RENAME_ID};
+use crate::app::{App, ContextMenu, MenuAction, MenuTarget, Message, RENAME_ID};
+use crate::model::SortKey;
 use crate::ops::Choice;
 use crate::places::human_size;
 use crate::ui::file_view::Mode;
@@ -31,19 +32,83 @@ const fn act(glyph: &'static str, label: &'static str, keys: &'static str, actio
     Item::Act { glyph, label, keys, action, danger: false }
 }
 
-/// The handoff's menu for a file or a folder; the background menu for empty space (not designed: the same look).
-pub fn menu_items(on_item: bool, on_dir: bool, in_trash: bool, mode: Mode, show_hidden: bool) -> Vec<Item> {
-    use MenuAction as A;
-    if !on_item {
-        return vec![
-            act(glyph::NEW_TAB, "New folder", "Ctrl+Shift+N", A::NewFolder),
-            act(glyph::COPY, "Paste", "Ctrl+V", A::Paste),
-            act(glyph::TERMINAL, "Open terminal here", "", A::Terminal),
-            Item::Sep,
-            if mode == Mode::Grid { act(glyph::LIST, "View as list", "Ctrl+2", A::ViewList) } else { act(glyph::GRID, "View as grid", "Ctrl+1", A::ViewGrid) },
-            act(glyph::INFO, if show_hidden { "Hide hidden files" } else { "Show hidden files" }, "Ctrl+H", A::ToggleHidden),
-        ];
+/// What a menu's lines depend on besides its target.
+#[derive(Clone, Copy, Debug)]
+pub struct MenuCtx {
+    pub in_trash: bool,
+    pub mode: Mode,
+    pub show_hidden: bool,
+    pub sort: SortKey,
+    pub tabs: usize,
+}
+
+impl MenuCtx {
+    pub fn of(app: &App) -> Self {
+        Self { in_trash: app.in_trash(), mode: app.mode, show_hidden: app.show_hidden, sort: app.sort.key, tabs: app.tabs.list.len() }
     }
+}
+
+const fn danger(glyph: &'static str, label: &'static str, keys: &'static str, action: MenuAction) -> Item {
+    Item::Act { glyph, label, keys, action, danger: true }
+}
+
+/// The lines of a menu. Items: the handoff's menu for a file or a folder. Everything else was not designed and keeps
+/// the same look: empty space (new folder, paste, terminal, view, sort), sidebar rows (open, new tab, terminal, copy
+/// the path, properties; a removable disk adds unmount and eject; the Trash empties), tabs.
+pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
+    use crate::menus::RowKind;
+    use MenuAction as A;
+    match target {
+        MenuTarget::Items { on_dir } => item_menu(*on_dir, cx.in_trash),
+        MenuTarget::Background => {
+            let mut v = vec![
+                act(glyph::NEW_TAB, "New folder", "Ctrl+Shift+N", A::NewFolder),
+                act(glyph::COPY, "Paste", "Ctrl+V", A::Paste),
+                act(glyph::TERMINAL, "Open terminal here", "", A::Terminal),
+                Item::Sep,
+                if cx.mode == Mode::Grid { act(glyph::LIST, "View as list", "Ctrl+2", A::ViewList) } else { act(glyph::GRID, "View as grid", "Ctrl+1", A::ViewGrid) },
+                act(glyph::INFO, if cx.show_hidden { "Hide hidden files" } else { "Show hidden files" }, "Ctrl+H", A::ToggleHidden),
+                Item::Sep,
+            ];
+            for (key, label) in [(SortKey::Name, "Sort by name"), (SortKey::Size, "Sort by size"), (SortKey::Modified, "Sort by date"), (SortKey::Kind, "Sort by kind")] {
+                v.push(act(if cx.sort == key { glyph::CHECK } else { "" }, label, "", A::Sort(key)));
+            }
+            if cx.in_trash {
+                v.extend([Item::Sep, danger(glyph::TRASH, "Empty Trash", "", A::EmptyTrash)]);
+            }
+            v
+        }
+        MenuTarget::Place(p) => {
+            let kind = crate::menus::row_kind(p);
+            let mut v = vec![act(glyph::OPEN_WITH, "Open", "", A::Open), act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab)];
+            if kind == RowKind::Trash {
+                v.extend([Item::Sep, danger(glyph::TRASH, "Empty Trash", "", A::EmptyTrash)]);
+                return v;
+            }
+            v.push(act(glyph::TERMINAL, "Open terminal here", "", A::Terminal));
+            v.push(Item::Sep);
+            if kind == (RowKind::Disk { removable: true }) {
+                v.extend([act(glyph::DRIVE, "Unmount", "", A::Unmount), act(glyph::USB, "Eject", "", A::Eject), Item::Sep]);
+            }
+            let copy = if matches!(kind, RowKind::Disk { .. } | RowKind::Network) { "Copy mount path" } else { "Copy path" };
+            v.extend([act(glyph::LINK, copy, "", A::CopyPath), act(glyph::INFO, "Properties", "", A::Properties)]);
+            v
+        }
+        MenuTarget::Tab(_) => {
+            let mut v = vec![act(glyph::PLUS, "New tab", "Ctrl+T", A::NewTab)];
+            if cx.tabs > 1 {
+                v.push(act(glyph::CLOSE, "Close tab", "Ctrl+W", A::CloseTab));
+                v.push(act(glyph::CLOSE, "Close other tabs", "", A::CloseOtherTabs));
+            }
+            v.extend([Item::Sep, act(glyph::TERMINAL, "Open terminal here", "", A::Terminal), act(glyph::LINK, "Copy path", "", A::CopyPath), act(glyph::INFO, "Properties", "", A::Properties)]);
+            v
+        }
+    }
+}
+
+/// The handoff's menu for a file or a folder.
+fn item_menu(on_dir: bool, in_trash: bool) -> Vec<Item> {
+    use MenuAction as A;
     let mut v = vec![act(glyph::OPEN_WITH, "Open", "Enter", A::Open)];
     if on_dir {
         v.push(act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab));
@@ -86,7 +151,7 @@ pub fn menu_origin(at: Point, size: (f32, f32), window: (f32, f32)) -> Point {
 fn menu<'a>(app: &'a App, cm: &ContextMenu, now: Instant) -> Element<'a, Message> {
     let p = eased(cm.opened, MENU_IN, now);
     let t = &app.glass.tokens.faded(p);
-    let items = menu_items(cm.on_item, cm.on_dir, app.in_trash(), app.mode, app.show_hidden);
+    let items = menu_items(&cm.target, &MenuCtx::of(app));
     let mut col = Column::new().spacing(1);
     for it in &items {
         match *it {
@@ -212,6 +277,12 @@ fn conflict<'a>(app: &'a App, c: &'a crate::ops::Conflict) -> Element<'a, Messag
 
 fn delete<'a>(app: &'a App, n: usize, first: String) -> Element<'a, Message> {
     let t = &app.glass.tokens;
+    if app.confirm_empty {
+        let tile = titlebar::tile(t, "strawberry", glyph::TRASH, 52.0, 15.0, 24.0, true).into();
+        let title = if n == 1 { "Empty the Trash? 1 item is in it.".to_string() } else { format!("Empty the Trash? {n} items are in it.") };
+        let buttons = vec![pill("Cancel".into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill("Empty Trash".into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
+        return dialog(app, tile, title, "They will be gone for good: this cannot be undone.".into(), None, buttons);
+    }
     let title = if n == 1 { format!("Delete \u{201C}{first}\u{201D}?") } else { format!("Delete {n} items?") };
     let tile = titlebar::tile(t, "strawberry", glyph::TRASH, 52.0, 15.0, 24.0, true).into();
     let buttons = vec![pill("Cancel".into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill("Delete".into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
@@ -275,6 +346,9 @@ pub fn view(app: &App, now: Instant) -> Vec<Element<'_, Message>> {
         let up = if app.toast_job().is_some() && app.motion.toast.target() > 0.0 { 56.0 + 100.0 } else { 56.0 };
         v.push(container(pill).width(Length::Fill).height(Length::Fill).align_x(Alignment::Center).align_y(Alignment::End).padding(Padding { bottom: up - 12.0 * (1.0 - p), left: crate::ui::SIDEBAR_W, ..Padding::ZERO }).into());
     }
+    if let Some(p) = &app.props {
+        v.push(super::properties::view(app, p));
+    }
     if let Some(c) = app.conflicts.front() {
         v.push(conflict(app, &c.conflict));
     } else if let Some(p) = &app.confirm_delete {
@@ -290,15 +364,41 @@ mod tests {
     #[test]
     fn menus_match_the_handoff() {
         let names = |v: &[Item]| v.iter().map(|i| if let Item::Act { label, .. } = i { *label } else { "-" }).collect::<Vec<_>>();
-        let file = menu_items(true, false, false, Mode::Grid, false);
+        let cx = MenuCtx { in_trash: false, mode: Mode::Grid, show_hidden: false, sort: SortKey::Name, tabs: 1 };
+        let file = menu_items(&MenuTarget::Items { on_dir: false }, &cx);
         assert_eq!(names(&file), vec!["Open", "Open with\u{2026}", "Compress", "-", "Copy", "Cut", "Rename", "Copy path", "-", "Properties", "-", "Move to Trash"]);
-        let dir = menu_items(true, true, false, Mode::Grid, false);
+        let dir = menu_items(&MenuTarget::Items { on_dir: true }, &cx);
         assert_eq!(names(&dir)[..3], ["Open", "Open in new tab", "Open terminal here"]);
         assert!(matches!(file.last(), Some(Item::Act { danger: true, .. })));
-        let trash = menu_items(true, false, true, Mode::Grid, false);
+        let trash = menu_items(&MenuTarget::Items { on_dir: false }, &MenuCtx { in_trash: true, ..cx });
         assert!(matches!(trash.last(), Some(Item::Act { action: MenuAction::DeletePermanently, .. })));
         // 9 items, 3 rules, 11 gaps, 12 padding
         assert_eq!(menu_height(&file), 12.0 + 9.0 * ITEM_H + 3.0 * SEP_H + 11.0);
+    }
+
+    #[test]
+    fn menus_for_rows_tabs_and_empty_space() {
+        use crate::places::{Place, PlaceIcon};
+        let names = |v: &[Item]| v.iter().filter_map(|i| if let Item::Act { label, .. } = i { Some(*label) } else { None }).collect::<Vec<_>>();
+        let cx = MenuCtx { in_trash: false, mode: Mode::Grid, show_hidden: false, sort: SortKey::Size, tabs: 1 };
+        let row = |icon| MenuTarget::Place(Place { name: "x".into(), path: "/x".into(), icon, space: None });
+        let stick = names(&menu_items(&row(PlaceIcon::Removable), &cx));
+        assert_eq!(stick, ["Open", "Open in new tab", "Open terminal here", "Unmount", "Eject", "Copy mount path", "Properties"]);
+        // a fixed disk (the system, /mnt/Storage) is never offered for unmounting
+        let fixed = names(&menu_items(&row(PlaceIcon::Drive), &cx));
+        assert!(!fixed.contains(&"Unmount") && !fixed.contains(&"Eject") && fixed.contains(&"Properties"));
+        assert_eq!(names(&menu_items(&row(PlaceIcon::Downloads), &cx))[3], "Copy path");
+        let trash = menu_items(&row(PlaceIcon::Trash), &cx);
+        assert!(matches!(trash.last(), Some(Item::Act { action: MenuAction::EmptyTrash, danger: true, .. })));
+        // empty space: the sort lines, the current one checked
+        let bg = menu_items(&MenuTarget::Background, &cx);
+        let checked: Vec<&str> = bg.iter().filter_map(|i| if let Item::Act { glyph, label, .. } = i { (*glyph == glyph::CHECK).then_some(*label) } else { None }).collect();
+        assert_eq!(checked, ["Sort by size"]);
+        assert!(!names(&bg).contains(&"Empty Trash"));
+        assert!(names(&menu_items(&MenuTarget::Background, &MenuCtx { in_trash: true, ..cx })).contains(&"Empty Trash"));
+        // one tab cannot be closed
+        assert!(!names(&menu_items(&MenuTarget::Tab(0), &cx)).contains(&"Close tab"));
+        assert!(names(&menu_items(&MenuTarget::Tab(0), &MenuCtx { tabs: 2, ..cx })).contains(&"Close other tabs"));
     }
 
     #[test]

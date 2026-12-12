@@ -72,6 +72,15 @@ pub enum Message {
     Renamed(Result<(PathBuf, PathBuf), String>),
     Created(Result<PathBuf, String>),
     Menu(MenuAction),
+    /// a right click on a sidebar row (window coordinates)
+    PlaceMenu(Place, Point),
+    /// a right click on a tab
+    TabMenu(usize, Point),
+    /// the Properties window's facts (`props_gen` at the request)
+    Props(Arc<crate::properties::Props>, u64),
+    CloseProps,
+    /// the Trash's items to empty, after the question
+    EmptyTrashAsk(Vec<PathBuf>),
     CloseMenus,
     Tick,
     Anim,
@@ -108,14 +117,32 @@ pub enum MenuAction {
     Properties,
     ViewGrid,
     ViewList,
+    Sort(SortKey),
+    EmptyTrash,
+    NewTab,
+    CloseTab,
+    CloseOtherTabs,
+    Unmount,
+    Eject,
 }
 
-#[derive(Debug, Clone, Copy)]
+/// What a context menu is about.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MenuTarget {
+    /// the selection in the view; `on_dir`: the item under the pointer is a folder (Open in new tab, terminal)
+    Items { on_dir: bool },
+    /// empty space in the shown folder
+    Background,
+    /// a sidebar row: a place, a disk, a network mount or the Trash
+    Place(Place),
+    /// a tab in the tabs row
+    Tab(usize),
+}
+
+#[derive(Debug, Clone)]
 pub struct ContextMenu {
     pub at: Point,
-    pub on_item: bool,
-    /// the item under the menu is a folder (Open in new tab, Open terminal here)
-    pub on_dir: bool,
+    pub target: MenuTarget,
     pub opened: Instant,
 }
 
@@ -176,6 +203,11 @@ pub struct App {
     pub cut_idx: Option<HashSet<u32>>,
     pub renaming: Option<(u32, String)>,
     pub context: Option<ContextMenu>,
+    /// the Properties window, and the request it answers (a newer request drops older answers)
+    pub props: Option<Arc<crate::properties::Props>>,
+    pub(crate) props_gen: u64,
+    /// the delete question is about emptying the Trash (other words)
+    pub confirm_empty: bool,
     pub drag: Option<Drag>,
     /// a drag from another app is over this point
     pub drop_hover: Option<Point>,
@@ -288,6 +320,9 @@ impl App {
             cut_idx: None,
             renaming: None,
             context: None,
+            props: None,
+            props_gen: 0,
+            confirm_empty: false,
             drag: None,
             drop_hover: None,
             typeahead: (String::new(), Instant::now()),
@@ -875,6 +910,7 @@ impl App {
             }
             Message::ApplyAll(b) => self.apply_all = b,
             Message::ConfirmDelete(yes) => {
+                self.confirm_empty = false;
                 if let Some(paths) = self.confirm_delete.take() {
                     if yes {
                         self.start_job(JobKind::Delete(paths));
@@ -932,8 +968,25 @@ impl App {
                 Err(e) => self.toast(format!("Couldn't create the folder: {e}")),
             },
             Message::Menu(a) => {
-                self.context = None;
-                return self.menu_action(a);
+                let target = self.context.take().map(|c| c.target);
+                return self.menu_action_on(a, target);
+            }
+            Message::PlaceMenu(place, at) => self.context = Some(ContextMenu { at, target: MenuTarget::Place(place), opened: Instant::now() }),
+            Message::TabMenu(i, at) => self.context = Some(ContextMenu { at, target: MenuTarget::Tab(i), opened: Instant::now() }),
+            Message::Props(p, gen) => {
+                if gen == self.props_gen {
+                    self.props = Some(p);
+                }
+            }
+            Message::CloseProps => {
+                self.props = None;
+                self.props_gen += 1;
+            }
+            Message::EmptyTrashAsk(paths) => {
+                if !paths.is_empty() {
+                    self.confirm_empty = true;
+                    self.confirm_delete = Some(paths);
+                }
             }
             Message::CloseMenus => self.close_menus(),
             Message::Tick => {
@@ -1129,7 +1182,8 @@ impl App {
             }
             ViewEvent::Context { pos, at } => {
                 let on_dir = pos.map(|p| self.listing.entry(self.listing.order[p]).is_dir()).unwrap_or(false);
-                self.context = Some(ContextMenu { at, on_item: pos.is_some(), on_dir, opened: Instant::now() });
+                let target = if pos.is_some() { MenuTarget::Items { on_dir } } else { MenuTarget::Background };
+                self.context = Some(ContextMenu { at, target, opened: Instant::now() });
             }
             ViewEvent::Band(positions) => {
                 let mut s = self.band_base.clone();
@@ -1348,13 +1402,20 @@ impl App {
                 return iced::clipboard::write(text);
             }
             MenuAction::Properties => {
-                // the Properties window is not designed yet: the information panel shows the item
-                if !self.info_open {
-                    return self.update(Message::ToggleInfo);
-                }
+                let target = if sel.is_empty() { crate::properties::Target::Paths(vec![self.listing.dir.clone()]) } else { crate::properties::Target::Paths(sel) };
+                self.open_properties(target);
             }
             MenuAction::ViewGrid => self.mode = Mode::Grid,
             MenuAction::ViewList => self.mode = Mode::List,
+            MenuAction::Sort(k) => {
+                if self.sort.key != k {
+                    return self.update(Message::SortBy(k));
+                }
+            }
+            MenuAction::EmptyTrash => self.ask_empty_trash(),
+            MenuAction::NewTab => return self.update(Message::NewTab),
+            // tab and disk actions come with their target (menu_action_on)
+            MenuAction::CloseTab | MenuAction::CloseOtherTabs | MenuAction::Unmount | MenuAction::Eject => {}
         }
         Task::none()
     }
@@ -1393,7 +1454,7 @@ impl App {
         if motion::reduced() {
             return false;
         }
-        let menu = self.context.map(|c| now.saturating_duration_since(c.opened) < crate::view::overlays::MENU_IN).unwrap_or(false);
+        let menu = self.context.as_ref().map(|c| now.saturating_duration_since(c.opened) < crate::view::overlays::MENU_IN).unwrap_or(false);
         self.motion.info.running(now) || self.motion.toast.running(now) || menu || (self.toast_job().is_some() && self.motion.toast.target() > 0.0)
     }
 

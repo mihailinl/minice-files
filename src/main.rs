@@ -1,15 +1,18 @@
 //! minice-files: a fast file manager in the Minice glass style. See README.md for the design and the limits.
 mod app;
+mod devices;
 mod dnd;
 mod filemanager1;
 mod info;
 mod keys;
 mod kind;
 mod lister;
+mod menus;
 mod model;
 mod opener;
 mod ops;
 mod places;
+mod properties;
 mod script;
 mod tabs;
 mod thumbnailers;

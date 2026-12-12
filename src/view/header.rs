@@ -159,11 +159,12 @@ pub fn tabs(app: &App) -> Element<'_, Message> {
         }
         let lit = t.white(0.12);
         let edge = t.white(0.14);
-        r = r.push(container(cap).height(28).padding(Padding { top: 0.0, right: if many { 3.0 } else { 6.0 }, bottom: 0.0, left: 4.0 }).center_y(28).style(move |_| container::Style {
+        let cap = container(cap).height(28).padding(Padding { top: 0.0, right: if many { 3.0 } else { 6.0 }, bottom: 0.0, left: 4.0 }).center_y(28).style(move |_| container::Style {
             background: if on { bg(lit) } else { None },
             border: Border { radius: 14.0.into(), width: if on { 1.0 } else { 0.0 }, color: edge },
             ..Default::default()
-        }));
+        });
+        r = r.push(crate::ui::right_click::right_click(cap, move |at| Message::TabMenu(i, at)));
     }
     r = r.push(icon_button(glyph::PLUS, 15.0, 1.7, t.muted, Some(Message::NewTab), 28.0, None, t));
     container(r).height(TABS_H).width(Length::Fill).padding(Padding { top: 0.0, right: 14.0, bottom: 6.0, left: SIDEBAR_W + 8.0 }).align_y(Alignment::Center).into()

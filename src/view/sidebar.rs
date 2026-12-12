@@ -72,7 +72,8 @@ fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, meter: Option<f32>) -> Elem
     };
     let content = row![glyph::icon(place_glyph(p.icon), 18.0, 1.6, icon_c), text].spacing(10).align_y(Alignment::Center);
     let (plate, hover, accent) = (t.white(0.11), t.white(0.06), t.accent);
-    button(container(content).center_y(Length::Fill).padding([0, 10]))
+    let place = p.clone();
+    let row = button(container(content).center_y(Length::Fill).padding([0, 10]))
         .width(Length::Fill)
         .height(h)
         .padding(0)
@@ -91,8 +92,8 @@ fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, meter: Option<f32>) -> Elem
             border: Border { radius: 10.0.into(), width: if target { 1.0 } else { 0.0 }, color: accent },
             shadow: Shadow::default(),
             snap: true,
-        })
-        .into()
+        });
+    crate::ui::right_click::right_click(row, move |at| Message::PlaceMenu(place.clone(), at)).into()
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {

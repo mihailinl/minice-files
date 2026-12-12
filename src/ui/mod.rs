@@ -1,6 +1,7 @@
 //! UI pieces: the window's metrics (handoff §4, logical px at 100 %), the tiles, the virtualised file view.
 pub mod file_view;
 pub mod progress;
+pub mod right_click;
 pub mod tiles;
 
 /// The header row (back/forward, location, search, view, info, window buttons).

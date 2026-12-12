@@ -1,7 +1,8 @@
 //! Scripted runs for screenshots and measurements (`--script FILE`, one command per line): `cd DIR`, `view list`,
 //! `select NAME...`, `context X Y`, `info`, `tab`, `zoom Z`, `search TEXT`, `rename`, `copyjob DST SRC...`,
-//! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, ...
-use crate::app::{spawn_io, App, ContextMenu, Drag, Message};
+//! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, `context-bg X Y`,
+//! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, ...
+use crate::app::{spawn_io, App, ContextMenu, Drag, MenuTarget, Message};
 use crate::ops::jobs::JobKind;
 use crate::ops::Choice;
 use crate::ui::file_view::Mode;
@@ -99,7 +100,25 @@ impl App {
             }
             "context" => {
                 let on_dir = self.listing.selected.iter().next().map(|&i| self.listing.entry(i).is_dir()).unwrap_or(false);
-                self.context = Some(ContextMenu { at: Point::new(arg.first().and_then(|a| a.parse().ok()).unwrap_or(500.0), arg.get(1).and_then(|a| a.parse().ok()).unwrap_or(300.0)), on_item: true, on_dir, opened: Instant::now() })
+                self.context = Some(ContextMenu { at: point(&arg, 0), target: MenuTarget::Items { on_dir }, opened: Instant::now() })
+            }
+            // `context-bg X Y`: the empty-space menu; `place-menu NAME X Y`: a sidebar row's; `tab-menu I X Y`
+            "context-bg" => self.context = Some(ContextMenu { at: point(&arg, 0), target: MenuTarget::Background, opened: Instant::now() }),
+            "place-menu" => {
+                if let Some(p) = self.place_named(arg.first().copied().unwrap_or("")) {
+                    self.context = Some(ContextMenu { at: point(&arg, 1), target: MenuTarget::Place(p), opened: Instant::now() });
+                }
+            }
+            "tab-menu" => {
+                let i = arg.first().and_then(|a| a.parse().ok()).unwrap_or(0);
+                self.context = Some(ContextMenu { at: point(&arg, 1), target: MenuTarget::Tab(i), opened: Instant::now() });
+            }
+            // `props`: Properties of the selection; `place-props NAME`: of a sidebar row (a disk)
+            "props" => return Task::batch([self.menu_action(crate::app::MenuAction::Properties), next(300)]),
+            "place-props" => {
+                if let Some(p) = self.place_named(arg.first().copied().unwrap_or("")) {
+                    return Task::batch([self.menu_action_on(crate::app::MenuAction::Properties, Some(MenuTarget::Place(p))), next(300)]);
+                }
             }
             "pause" => {
                 if let Some(j) = self.jobs.first() {
@@ -182,3 +201,7 @@ pub fn delay(ms: u64, m: Message) -> Task<Message> {
     )
 }
 
+/// `arg[i]`, `arg[i + 1]` as a point (the menu's position), default (500, 300).
+fn point(arg: &[&str], i: usize) -> Point {
+    Point::new(arg.get(i).and_then(|a| a.parse().ok()).unwrap_or(500.0), arg.get(i + 1).and_then(|a| a.parse().ok()).unwrap_or(300.0))
+}

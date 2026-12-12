@@ -73,7 +73,7 @@ pub fn favorites(home: &Path, config: &Path) -> Vec<Place> {
 }
 
 /// Unescape mountinfo's octal escapes (`\040` = space).
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
