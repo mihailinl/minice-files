@@ -5,7 +5,7 @@
 # scrolling, the main thread's wakeups/s, frames drawn/s, RSS and PSS.
 #   tools/scroll-bench.sh SESSION [MODE] [-- extra files args]     MODE: grid (default) | list
 # Env: BIN (default the release build), ICED_BACKEND passes through (tiny-skia | wgpu), PROFILE=OUT also samples the
-# scroll into folded stacks (a build with `--features profile`; read with tools/fold-top.py OUT), SECS (default 10).
+# scroll into folded stacks (a build with `--features profile`; read with ../minice-glass/tools/fold-top.py OUT), SECS (default 10).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 session=${1:?session}; shift

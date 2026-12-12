@@ -1,6 +1,4 @@
 //! minice-files: a fast file manager in the Minice glass style. See README.md for the design and the limits.
-#[cfg(feature = "profile")]
-mod profile;
 mod app;
 mod devices;
 mod dnd;
@@ -56,7 +54,7 @@ fn main() -> iced::Result {
     }
     let t0 = std::time::Instant::now();
     #[cfg(feature = "profile")]
-    profile::from_env();
+    minice_glass::profile::from_env("MINICE_FILES_PPROF");
     // The renderer: wgpu where there is a GPU (iced falls back to tiny-skia by itself; ICED_BACKEND overrides). Both
     // keep the window's alpha for the blur behind it (glass's patched iced_wgpu and softbuffer). Scrolling is what
     // decided it: see the `wgpu` feature in Cargo.toml.

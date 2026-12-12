@@ -98,7 +98,7 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
 
     wgpu ~1.6 ms of CPU a frame: ~40 % of a core while scrolling at 260 Hz (not measurable here: the virtual output is
     60 Hz). Profiles: `PROFILE=out tools/scroll-bench.sh` with a `--features profile` build (pprof; perf/samply are
-    blocked by perf_event_paranoid=2), `tools/fold-top.py out`. What the frame cost: tiny-skia = pixels (window and
+    blocked by perf_event_paranoid=2), `../minice-glass/tools/fold-top.py out`. What the frame cost: tiny-skia = pixels (window and
     pane quads over the whole damage, tile SDF shadows 27 %, AA paths); wgpu = re-tessellating every tile's glass edge
     (34 %), text prepare, command encoding.
     Fixes: glass `iced_wgpu` (RADV lists a 2-bit-alpha surface first: the "washed-out" wgpu glass) + `web-colors`;

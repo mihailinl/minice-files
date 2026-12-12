@@ -25,7 +25,6 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 # xdg-foreign v2: the file chooser dialog over the app that asked (src/portal/foreign.rs)
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 raw-window-handle = "0.6"
-pprof = { version = "0.15", optional = true }
 
 [features]
 default = ["wgpu"]
@@ -34,7 +33,7 @@ default = ["wgpu"]
 # (tools/scroll-bench.sh); --no-default-features builds a software-only binary 5.7 MB smaller.
 wgpu = ["iced/wgpu"]
 # A sampling profiler for measuring frames (src/profile.rs, tools/scroll-bench.sh PROFILE=); not in a normal build.
-profile = ["dep:pprof"]
+profile = ["minice-glass/profile"]
 
 [profile.release]
 opt-level = 3
