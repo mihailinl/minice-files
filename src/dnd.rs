@@ -215,7 +215,7 @@ impl Dnd {
     fn uri_payloads(uris: &[String], cut: bool) -> Vec<(String, Vec<u8>)> {
         let list: String = uris.iter().map(|u| format!("{u}\r\n")).collect();
         let gnome = format!("{}\n{}", if cut { "cut" } else { "copy" }, uris.join("\n"));
-        let text = uris.iter().map(|u| uri_to_text(u)).collect::<Vec<_>>().join("\n");
+        let text = uris.iter().map(|u| crate::uri::to_text(u)).collect::<Vec<_>>().join("\n");
         vec![
             (URI_LIST.into(), list.into_bytes()),
             (GNOME_COPIED.into(), gnome.into_bytes()),
@@ -295,28 +295,6 @@ impl Dnd {
         };
         Some((parse_uri_list(&String::from_utf8_lossy(&list)), cut))
     }
-}
-
-fn uri_to_text(u: &str) -> String {
-    u.strip_prefix("file://").map(|p| String::from_utf8_lossy(&percent_decode(p)).into_owned()).unwrap_or_else(|| u.to_string())
-}
-
-fn percent_decode(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    out
 }
 
 pub fn parse_uri_list(s: &str) -> Vec<String> {

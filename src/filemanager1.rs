@@ -6,7 +6,7 @@
 //! (`--service`, from the service file `install.sh --default` writes), its first window shows what was asked for
 //! instead of the home folder. `ShowFolders` opens each folder, `ShowItems` opens each item's folder with the items
 //! selected, `ShowItemProperties` does the same with the information panel open (Files' Properties).
-use crate::app::{uri_to_path, Message};
+use crate::app::Message;
 use iced::futures::channel::mpsc::UnboundedSender;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -27,7 +27,7 @@ pub struct Reveal {
 /// One URI or path from a caller: `file://` URIs (percent-encoded) and absolute paths; anything else is skipped.
 fn local_path(s: &str) -> Option<PathBuf> {
     if s.starts_with("file://") {
-        uri_to_path(s)
+        crate::uri::to_path(s)
     } else if s.starts_with('/') {
         Some(PathBuf::from(s))
     } else {

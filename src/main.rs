@@ -21,6 +21,7 @@ mod thumbnailers;
 mod thumbs;
 mod udisks;
 mod ui;
+mod uri;
 mod view;
 mod volumes;
 
@@ -108,7 +109,7 @@ fn main() -> iced::Result {
 
 /// A path or `file://` URI from the command line, made absolute.
 fn arg_path(s: &str) -> Option<PathBuf> {
-    let p = if s.starts_with("file://") { app::uri_to_path(s)? } else { PathBuf::from(s) };
+    let p = if s.starts_with("file://") { uri::to_path(s)? } else { PathBuf::from(s) };
     Some(std::path::absolute(&p).unwrap_or(p))
 }
 

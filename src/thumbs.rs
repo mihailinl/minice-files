@@ -9,7 +9,6 @@
 //! system's thumbnailers ([`crate::thumbnailers`]: videos, audio covers, AVIF/HEIF, SVG, PDFs, office files). A
 //! `.desktop` launcher shows its app's icon from the icon theme instead ([`Preview::Icon`]).
 use md5::{Digest, Md5};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
 use std::collections::VecDeque;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -22,9 +21,6 @@ pub const SIZE: u32 = 128;
 const MAX_FILE: u64 = 80 << 20;
 const MAX_PIXELS: u64 = 64_000_000;
 
-const URI_SET: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/').remove(b'-').remove(b'_').remove(b'.').remove(b'~');
-
-/// `file://` URI of a path, from its raw bytes (a non-UTF-8 name stays exact: drag-out, clipboard, thumbnails).
 /// The middle square of an RGBA image (tiles are square; a thumbnail fills its tile like CSS `cover`); with `top` the
 /// square at the top (a document page shows its heading, not its middle).
 pub fn crop_square(w: u32, h: u32, px: Vec<u8>, top: bool) -> (u32, u32, Vec<u8>) {
@@ -39,11 +35,6 @@ pub fn crop_square(w: u32, h: u32, px: Vec<u8>, top: bool) -> (u32, u32, Vec<u8>
         out.extend_from_slice(&px[start..start + (s * 4) as usize]);
     }
     (s, s, out)
-}
-
-pub fn uri_for(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    format!("file://{}", percent_encoding::percent_encode(path.as_os_str().as_bytes(), URI_SET))
 }
 
 #[derive(Clone, Debug)]
@@ -372,7 +363,7 @@ fn preview(cache: &Cache, req: &Req) -> Option<Preview> {
     if req.source == Source::AppIcon {
         return app_icon(&req.path).map(|path| Preview::Icon { square: is_square_icon(&path), path });
     }
-    let uri = uri_for(&req.path);
+    let uri = crate::uri::from_path(&req.path);
     if let Some(img) = cache.lookup(&uri, req.mtime) {
         return Some(Preview::Picture(img));
     }
@@ -415,7 +406,6 @@ mod tests {
 
     #[test]
     fn uri_encoding_and_name() {
-        assert_eq!(uri_for(Path::new("/home/u/My Pics/a#1.png")), "file:///home/u/My%20Pics/a%231.png");
         // the spec's example: md5 of the URI
         assert_eq!(Cache::name("file:///home/jens/photos/me.png"), "c6ee772d9e49320e97ec29a7eb5b1697.png");
     }
@@ -428,7 +418,7 @@ mod tests {
         let p = d.join("pic.png");
         img.save(&p).unwrap();
         let m = fs::metadata(&p).unwrap();
-        let uri = uri_for(&p);
+        let uri = crate::uri::from_path(&p);
         let t = cache.generate_picture(&p, &uri, m.mtime(), m.len()).unwrap();
         assert_eq!((t.w, t.h), (128, 64));
         let stored = cache.path_normal(&uri);
@@ -439,7 +429,7 @@ mod tests {
         // a broken image gets a fail marker and is not retried
         let bad = d.join("bad.png");
         fs::write(&bad, b"\x89PNG\r\n\x1a\nnot really").unwrap();
-        let bu = uri_for(&bad);
+        let bu = crate::uri::from_path(&bad);
         assert!(cache.generate_picture(&bad, &bu, 5, 20).is_none());
         assert!(cache.failed(&bu, 5));
         fs::remove_dir_all(d).unwrap();
@@ -538,7 +528,7 @@ mod tests {
             p => panic!("{p:?}"),
         }
         // and it is in the shared cache now
-        assert!(cache.lookup(&uri_for(&d.join("wide.png")), fs::metadata(d.join("wide.png")).unwrap().mtime()).is_some());
+        assert!(cache.lookup(&crate::uri::from_path(&d.join("wide.png")), fs::metadata(d.join("wide.png")).unwrap().mtime()).is_some());
         // a launcher: its Icon= (an absolute path needs no theme)
         let icon = d.join("app.svg");
         fs::write(&icon, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();

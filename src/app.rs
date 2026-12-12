@@ -9,6 +9,7 @@ use crate::ops::{self, trash::Trash, Answer, Choice, Conflict, Undo};
 use crate::places::{self, Place, PlaceIcon};
 use crate::tabs::Tabs;
 use crate::thumbs;
+use crate::uri;
 use crate::ui::file_view::{Geom, Mode, Thumb, ThumbLook, ViewEvent};
 use crate::ui::tiles::Special;
 use iced::futures::channel::mpsc;
@@ -1076,7 +1077,7 @@ impl App {
             }
             Message::PastedUris(r) => match r {
                 Some((uris, cut)) => {
-                    let srcs: Vec<PathBuf> = uris.iter().filter_map(|u| uri_to_path(u)).collect();
+                    let srcs: Vec<PathBuf> = uris.iter().filter_map(|u| uri::to_path(u)).collect();
                     let dst = self.listing.dir.clone();
                     if !srcs.is_empty() {
                         let job = paste_job(srcs, cut, dst, &mut self.clipboard, &mut self.cut_idx, self.dnd.as_ref().map(|d| d as &dyn SystemClipboard));
@@ -1279,7 +1280,7 @@ impl App {
         // leaving the window during an internal drag hands it to the compositor (drag-out to other apps)
         if !d.external && !win.contains(p) {
             if let Some(dnd) = &self.dnd {
-                let uris: Vec<String> = d.paths.iter().map(|p| thumbs::uri_for(p)).collect();
+                let uris: Vec<String> = d.paths.iter().map(|p| uri::from_path(p)).collect();
                 let ok = dnd.start_drag(&uris, d.copy);
                 if trace_on() {
                     eprintln!("minice-files trace: pointer left the window at {p:?}: system drag {}", if ok { "started" } else { "refused (no press serial)" });
@@ -1321,7 +1322,7 @@ impl App {
             DndEvent::Leave => self.drop_hover = None,
             DndEvent::Drop { x, y, uris, own, action, reply } => {
                 self.drop_hover = None;
-                let paths: Vec<PathBuf> = uris.iter().filter_map(|u| uri_to_path(u)).collect();
+                let paths: Vec<PathBuf> = uris.iter().filter_map(|u| uri::to_path(u)).collect();
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -1407,11 +1408,11 @@ impl App {
                 if !sel.is_empty() {
                     let cut = a == MenuAction::Cut;
                     self.cut_idx = cut.then(|| self.listing.selected.clone());
-                    let text: String = sel.iter().map(|p| thumbs::uri_for(p) + "\r\n").collect();
+                    let text: String = sel.iter().map(|p| uri::from_path(p) + "\r\n").collect();
                     self.clipboard = Some((sel, cut));
                     if let Some(d) = &self.dnd {
                         if let Some((paths, cut)) = &self.clipboard {
-                            let uris: Vec<String> = paths.iter().map(|p| thumbs::uri_for(p)).collect();
+                            let uris: Vec<String> = paths.iter().map(|p| uri::from_path(p)).collect();
                             if d.set_selection(&uris, *cut) {
                                 return Task::none();
                             }
@@ -1560,17 +1561,9 @@ pub fn drop_job(trash_home: &Path, paths: Vec<PathBuf>, dst: PathBuf, how: DropH
 
 /// text/uri-list or plain paths (one per line) → paths.
 pub fn parse_uri_list(s: &str) -> Vec<PathBuf> {
-    s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(|l| if l.starts_with('/') { Some(PathBuf::from(l)) } else { uri_to_path(l) }).collect()
+    s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(|l| if l.starts_with('/') { Some(PathBuf::from(l)) } else { uri::to_path(l) }).collect()
 }
 
-pub fn uri_to_path(u: &str) -> Option<PathBuf> {
-    let rest = u.trim().strip_prefix("file://")?;
-    // file://host/path: only local (empty host or localhost)
-    let path = if rest.starts_with('/') { rest } else { rest.strip_prefix("localhost")? };
-    let bytes: Vec<u8> = percent_encoding::percent_decode_str(path).collect();
-    use std::os::unix::ffi::OsStringExt;
-    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-}
 
 #[cfg(test)]
 mod tests {
@@ -1626,17 +1619,7 @@ mod tests {
 
     #[test]
     fn uris() {
-        assert_eq!(uri_to_path("file:///home/u/My%20File.txt"), Some(PathBuf::from("/home/u/My File.txt")));
-        assert_eq!(uri_to_path("file://localhost/etc/x"), Some(PathBuf::from("/etc/x")));
-        assert_eq!(uri_to_path("file://otherhost/etc/x"), None);
-        assert_eq!(uri_to_path("https://example.com/a"), None);
         assert_eq!(parse_uri_list("# comment\r\nfile:///a/b\r\n/c/d\n"), vec![PathBuf::from("/a/b"), PathBuf::from("/c/d")]);
-        let p = PathBuf::from("/tmp/a b#c");
-        assert_eq!(uri_to_path(&thumbs::uri_for(&p)), Some(p));
-        use std::os::unix::ffi::OsStringExt;
-        let raw = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/caf\xe9.txt".to_vec()));
-        assert_eq!(thumbs::uri_for(&raw), "file:///tmp/caf%E9.txt");
-        assert_eq!(uri_to_path(&thumbs::uri_for(&raw)), Some(raw));
         assert_eq!(crate::script::split_quoted("drop \"/a b\" /c"), vec!["drop", "/a b", "/c"]);
     }
 }
