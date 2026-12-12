@@ -15,9 +15,6 @@ use minice_glass::fonts::{MONO, SEMIBOLD};
 use minice_glass::{frame, glyph, titlebar, Slot, Tokens};
 
 const FOOTER_H: f32 = 68.0;
-/// The mockup's glyphs glass does not have yet (asked for in minice-glass REQUESTS.md).
-const NEW_FOLDER: &str = "M3 8.5C3 6.6 4.6 5 6.5 5h2.3c.9 0 1.7.4 2.2 1.1l.9 1.1c.5.5 1.2.8 1.9.8h3.7c1.9 0 3.5 1.6 3.5 3.5v5c0 1.9-1.6 3.5-3.5 3.5h-11C4.6 20 3 18.4 3 16.5zM12 11v6M9 14h6";
-const WARNING: &str = "M10.3 4.6L2.9 17.5A2 2 0 0 0 4.6 20.5h14.8a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0zM12 9.5v4.5M12 17h.01";
 const PREVIEW_W: f32 = 220.0;
 
 /// A footer list item: an index and what it shows.
@@ -152,7 +149,7 @@ impl App {
         let room = (self.win_size.width.max(super::W) - 24.0 - 64.0 - 190.0 - 66.0 - if create { 40.0 } else { 0.0 } - 5.0 * 8.0 - 40.0).max(120.0);
         let mut r = row![back, fwd, header::location(self, Bar::CHOOSER, room), header::search(self, Bar::CHOOSER), header::view_switch(self, Bar::CHOOSER)].spacing(8).align_y(Alignment::Center);
         if create {
-            r = r.push(icon_button(NEW_FOLDER, 18.0, 1.6, t.ink, Some(c(Msg::NewFolder)), 32.0, Some(t.field), t));
+            r = r.push(icon_button(glyph::NEW_FOLDER, 18.0, 1.6, t.ink, Some(c(Msg::NewFolder)), 32.0, Some(t.field), t));
         }
         container(r).height(44).padding(Padding { top: 0.0, right: 12.0, bottom: 8.0, left: 12.0 }).center_y(44).width(Length::Fill).into()
     }
@@ -327,7 +324,7 @@ impl App {
     fn replace_sheet<'a>(&'a self, _ui: &'a ChooserUi, target: &std::path::Path, t: &Tokens) -> Element<'a, Message> {
         let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let place = target.parent().map(|p| self.dir_name(p)).unwrap_or_else(|| "/".into());
-        let warn = titlebar::tile(t, "honey", WARNING, 40.0, 12.0, 20.0, false);
+        let warn = titlebar::tile(t, "honey", glyph::WARNING, 40.0, 12.0, 20.0, false);
         let title = text(format!("Replace \u{201C}{name}\u{201D}?")).size(16).font(SEMIBOLD).color(t.ink).wrapping(text::Wrapping::WordOrGlyph).line_height(1.35);
         let body = text(format!("A file with this name already exists in {place}. Replacing it overwrites its contents.")).size(14).color(t.muted).line_height(1.5).wrapping(text::Wrapping::WordOrGlyph);
         let danger_ink = Color::from_rgb8(0x1a, 0x0b, 0x0e);
