@@ -928,7 +928,7 @@ impl<'a, Message> FileView<'a, Message> {
         if let Some(l) = st.labels.borrow().get(&key) {
             return l.clone();
         }
-        let name = &self.listing.entry(idx).name;
+        let name = self.listing.entry(idx).shown_name();
         let lines = st.fitter.borrow_mut().two_lines::<P>(name, width, TEXT_SIZE, SANS);
         let mut labels = st.labels.borrow_mut();
         if labels.len() > 4000 {
@@ -1061,7 +1061,7 @@ impl<'a, Message> FileView<'a, Message> {
                 if self.renaming != Some(idx) {
                     let tx = tile.x + LIST_TILE + 10.0;
                     let avail = c.size - 12.0 - tx;
-                    let name = st.fitter.borrow_mut().middle::<P>(&e.name, avail, 14.0, SANS);
+                    let name = st.fitter.borrow_mut().middle::<P>(e.shown_name(), avail, 14.0, SANS);
                     texts.push((text_spec(name, avail + 8.0, alignment::Horizontal::Left, 14.0, SANS), Point::new(tx, cy), with_alpha(t.ink, t.ink.a * ia)));
                 }
                 let sc = with_alpha(t.muted, t.muted.a * ia);

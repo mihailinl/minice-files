@@ -29,6 +29,15 @@ pub fn view(app: &App, v: f32) -> Element<'_, Message> {
     let name = if path == app.listing.dir { app.title() } else { path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
     let is_dir = info.map(|i| i.is_dir).unwrap_or(kind == crate::kind::Kind::Folder);
     let kind_label = kind.label_for(&name, is_dir);
+    // a launcher is titled by its own name, its file name goes under it (rename and Properties use the file name)
+    let shown = (path.parent() == Some(app.listing.dir.as_path()))
+        .then(|| app.listing.index_of_name(&name))
+        .flatten()
+        .and_then(|i| app.listing.entry(i).label().map(str::to_owned));
+    let (title_text, kind_label) = match shown {
+        Some(l) => (l, format!("{kind_label} \u{00B7} {name}")),
+        None => (name.clone(), kind_label),
+    };
 
     // preview
     let special = app.places.iter().find(|p| p.path == path).and_then(|p| tiles::special_of(p.icon)).unwrap_or(tiles::Special::None);
@@ -56,7 +65,7 @@ pub fn view(app: &App, v: f32) -> Element<'_, Message> {
     let (shade, ring) = (Color { a: 0.28 * v, ..Color::BLACK }, t.white(0.06));
     let preview = container(inner).height(PREVIEW_H).width(Length::Fill).clip(true).style(move |_| container::Style { background: bg(shade), border: Border { radius: 16.0.into(), width: 1.0, color: ring }, ..Default::default() });
 
-    let title = column![semibold(name, 16.0, t.ink).wrapping(text::Wrapping::WordOrGlyph), label(kind_label, 12.0, t.muted)].spacing(2);
+    let title = column![semibold(title_text, 16.0, t.ink).wrapping(text::Wrapping::WordOrGlyph), label(kind_label, 12.0, t.muted)].spacing(2);
 
     let mut facts = Column::new().spacing(8);
     if let Some(i) = info {

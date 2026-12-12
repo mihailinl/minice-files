@@ -22,8 +22,24 @@ pub struct Entry {
     pub mtime: i64,
     pub kind: Kind,
     pub flags: u8,
+    /// What few entries have (None for most, so an entry stays small in a 100k folder).
+    pub extra: Option<Box<Extra>>,
+}
+
+/// The rare parts of an [`Entry`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Extra {
     /// The real name when it is not valid UTF-8 (`name` is then a lossy copy for display).
     pub raw: Option<Box<std::ffi::OsStr>>,
+    /// What the grid and the list show instead of the file name: a launcher's `Name=` in the user's language.
+    pub label: Option<Box<str>>,
+}
+
+impl Extra {
+    /// None when there is nothing to keep.
+    pub fn boxed(raw: Option<Box<std::ffi::OsStr>>, label: Option<Box<str>>) -> Option<Box<Extra>> {
+        (raw.is_some() || label.is_some()).then(|| Box::new(Extra { raw, label }))
+    }
 }
 
 impl Entry {
@@ -37,7 +53,20 @@ impl Entry {
         self.flags & F_GONE != 0
     }
     pub fn os_name(&self) -> &std::ffi::OsStr {
-        self.raw.as_deref().unwrap_or_else(|| std::ffi::OsStr::new(&*self.name))
+        self.extra.as_ref().and_then(|x| x.raw.as_deref()).unwrap_or_else(|| std::ffi::OsStr::new(&*self.name))
+    }
+    /// A launcher's own name, when it has one.
+    pub fn label(&self) -> Option<&str> {
+        self.extra.as_ref().and_then(|x| x.label.as_deref())
+    }
+    /// The name the grid and the list show (and sort by): the label, else the file name. Rename, Properties and every
+    /// file operation use `name`.
+    pub fn shown_name(&self) -> &str {
+        self.label().unwrap_or(&self.name)
+    }
+    /// Whether the search text (lowercase) finds this entry: in the shown name or the file name.
+    pub fn matches(&self, filter: &str) -> bool {
+        filter.is_empty() || self.name.to_lowercase().contains(filter) || self.label().is_some_and(|l| l.to_lowercase().contains(filter))
     }
 }
 
@@ -121,7 +150,7 @@ pub fn compare(a: &Entry, b: &Entry, s: Sort) -> Ordering {
             x.bytes().map(|c| c.to_ascii_lowercase()).cmp(y.bytes().map(|c| c.to_ascii_lowercase()))
         }),
     };
-    let o = o.then_with(|| natural_cmp(&a.name, &b.name));
+    let o = o.then_with(|| natural_cmp(a.shown_name(), b.shown_name())).then_with(|| natural_cmp(&a.name, &b.name));
     if s.ascending {
         o
     } else {
@@ -164,7 +193,7 @@ impl Listing {
     }
 
     fn matches(&self, e: &Entry) -> bool {
-        self.filter.is_empty() || e.name.to_lowercase().contains(&self.filter)
+        e.matches(&self.filter)
     }
 
     /// `order` from `base` and the filter: O(n), no sort.
@@ -289,7 +318,7 @@ pub fn sorted_order(entries: &[Entry], sort: Sort, show_hidden: bool, filter: &s
     let mut o: Vec<u32> = (0..entries.len() as u32)
         .filter(|&i| {
             let e = &entries[i as usize];
-            !e.gone() && (show_hidden || !e.hidden()) && (filter.is_empty() || e.name.to_lowercase().contains(filter))
+            !e.gone() && (show_hidden || !e.hidden()) && e.matches(filter)
         })
         .collect();
     o.sort_unstable_by(|&x, &y| compare(&entries[x as usize], &entries[y as usize], sort));
@@ -301,7 +330,22 @@ mod tests {
     use super::*;
 
     fn e(name: &str, dir: bool, size: u64, mtime: i64) -> Entry {
-        Entry { name: name.into(), raw: None, size, mtime, kind: Kind::Generic, flags: if dir { F_DIR } else { 0 } | if name.starts_with('.') { F_HIDDEN } else { 0 } }
+        Entry { name: name.into(), extra: None, size, mtime, kind: Kind::Generic, flags: if dir { F_DIR } else { 0 } | if name.starts_with('.') { F_HIDDEN } else { 0 } }
+    }
+
+    #[test]
+    fn launchers_show_sort_and_search_by_their_own_name() {
+        let launcher = |file: &str, label: &str| Entry { extra: Extra::boxed(None, Some(label.into())), ..e(file, false, 1, 1) };
+        let entries = vec![launcher("steam.desktop", "Steam"), e("notes.txt", false, 1, 1), launcher("zz-app.desktop", "Atlas"), e("photo.png", false, 1, 1)];
+        assert_eq!(entries[0].shown_name(), "Steam");
+        assert_eq!(&*entries[0].name, "steam.desktop", "the file name stays for rename, Properties and file operations");
+        assert_eq!(entries[1].shown_name(), "notes.txt");
+        let names = |o: Vec<u32>| o.iter().map(|&i| entries[i as usize].shown_name()).collect::<Vec<_>>();
+        assert_eq!(names(sorted_order(&entries, Sort::default(), false, "")), ["Atlas", "notes.txt", "photo.png", "Steam"]);
+        // the search finds a launcher by what it shows and by its file name
+        assert_eq!(names(sorted_order(&entries, Sort::default(), false, "atl")), ["Atlas"]);
+        assert_eq!(names(sorted_order(&entries, Sort::default(), false, "zz-app")), ["Atlas"]);
+        assert_eq!(Extra::boxed(None, None), None);
     }
 
     #[test]

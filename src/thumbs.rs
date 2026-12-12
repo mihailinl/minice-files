@@ -274,7 +274,7 @@ pub fn app_icon(desktop_file: &Path) -> Option<PathBuf> {
     use std::io::Read;
     let mut text = String::new();
     fs::File::open(desktop_file).ok()?.take(256 << 10).read_to_string(&mut text).ok()?;
-    let name = minice_glass::icons::desktop_entry_icon(&text)?;
+    let name = minice_glass::desktop_entry::icon(&text)?;
     static ENV: std::sync::OnceLock<(Option<String>, Vec<PathBuf>)> = std::sync::OnceLock::new();
     let (theme, dirs) = ENV.get_or_init(|| (minice_glass::icons::current_theme(), minice_glass::icons::data_dirs()));
     minice_glass::icons::find_icon(&name, theme.as_deref(), SIZE, dirs)

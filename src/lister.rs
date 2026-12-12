@@ -1,7 +1,7 @@
 //! Directory listing on worker threads, streamed in batches (the first batch after a few ms, so the first
 //! paint comes before a big folder is read), and live updates from inotify, coalesced.
 use crate::kind::{self, Kind};
-use crate::model::{Entry, F_BROKEN, F_DIR, F_EXEC, F_HIDDEN, F_LINK};
+use crate::model::{Entry, Extra, F_BROKEN, F_DIR, F_EXEC, F_HIDDEN, F_LINK};
 use notify::{RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::fs;
@@ -81,7 +81,20 @@ pub fn make_entry(dir: &Path, name: &std::ffi::OsStr, hidden: &HashSet<String>, 
             None => Kind::Generic,
         }
     };
-    Some(Entry { name: lossy.into_owned().into_boxed_str(), raw, size: if is_dir { 0 } else { m.len() }, mtime: m.mtime(), kind, flags })
+    let label = if m.is_file() && lossy.ends_with(".desktop") { launcher_name(&path) } else { None };
+    Some(Entry { name: lossy.into_owned().into_boxed_str(), extra: Extra::boxed(raw, label), size: if is_dir { 0 } else { m.len() }, mtime: m.mtime(), kind, flags })
+}
+
+/// A launcher's `Name=` in the user's language (the grid shows "Steam", not "steam.desktop").
+fn launcher_name(path: &Path) -> Option<Box<str>> {
+    use std::io::Read;
+    static LOCALE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let mut text = String::new();
+    fs::File::open(path).ok()?.take(64 << 10).read_to_string(&mut text).ok()?;
+    let name = minice_glass::desktop_entry::name(&text, LOCALE.get_or_init(minice_glass::desktop_entry::messages_locale).as_deref())?;
+    // one line: a name with a newline would break the two-line labels
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then(|| name.into_boxed_str())
 }
 
 /// List `dir` on a new thread, streaming batches to `sink`.
@@ -264,6 +277,23 @@ mod tests {
     use std::sync::mpsc;
 
     #[test]
+    fn a_launcher_carries_its_name() {
+        let d = tempdir("lister-launcher");
+        fs::write(d.join("steam.desktop"), "[Desktop Entry]\nType=Application\nName=Steam\nIcon=steam\n[Desktop Action Store]\nName=Store\n").unwrap();
+        fs::write(d.join("nameless.desktop"), "[Desktop Entry]\nType=Application\nIcon=x\n").unwrap();
+        fs::write(d.join("notes.txt"), "Name=Not a launcher\n").unwrap();
+        fs::create_dir(d.join("dir.desktop")).unwrap();
+        let mut budget = 8;
+        let entry = |n: &str, b: &mut u32| make_entry(&d, std::ffi::OsStr::new(n), &HashSet::new(), b).unwrap();
+        let steam = entry("steam.desktop", &mut budget);
+        assert_eq!((steam.label(), steam.shown_name(), &*steam.name), (Some("Steam"), "Steam", "steam.desktop"));
+        assert_eq!(entry("nameless.desktop", &mut budget).shown_name(), "nameless.desktop");
+        assert_eq!(entry("notes.txt", &mut budget).label(), None);
+        assert_eq!(entry("dir.desktop", &mut budget).label(), None);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn streams_batches_then_done() {
         let d = tempdir("lister");
         for i in 0..500 {
@@ -365,7 +395,7 @@ mod tests {
     #[test]
     fn known_sends_only_real_changes() {
         use std::ffi::OsStr;
-        let entry = |name: &str, size| Entry { name: name.into(), size, mtime: 1, kind: Kind::Text, flags: 0, raw: None };
+        let entry = |name: &str, size| Entry { name: name.into(), size, mtime: 1, kind: Kind::Text, flags: 0, extra: None };
         let mut k = Known::new([std::ffi::OsString::from("a.txt")].into_iter().collect());
         // the first look at a listed name: sent (the watcher does not know what the lister read)
         assert_eq!(k.update(OsStr::new("a.txt"), Some(entry("a.txt", 1)), true), Some(Some(entry("a.txt", 1))));

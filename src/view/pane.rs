@@ -63,7 +63,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             files += 1;
         }
     }
-    let first = app.listing.selected.iter().next().map(|&i| &*app.listing.entry(i).name);
+    let first = app.listing.selected.iter().next().map(|&i| app.listing.entry(i).shown_name());
     let s = status_text(folders, files, app.listing.selected.len(), first, !app.listing.complete);
     // The tile size slider stays in the list view too (the mockup has it there, and the bar does not jump when the
     // view changes), but there it only shows the grid's size: faded, and dragging it changes nothing.
