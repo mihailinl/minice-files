@@ -66,6 +66,30 @@ name, so the dock and the window list find the icon). Nothing outside your home 
 reaches it (a D-Bus service file in `~/.local/share/dbus-1/services`). `./uninstall.sh` removes everything
 `install.sh` installed and gives folders back to the file manager you had before.
 
+### File dialogs (optional)
+
+`./install.sh --file-dialogs` makes Minice's Open / Save / Choose folder dialog the one apps get through the
+xdg-desktop-portal (`docs/screenshots/chooser-*.png`). It installs `minice.portal` in
+`~/.local/share/xdg-desktop-portal/portals/`, a D-Bus activation file for `minice-files --portal`, and writes
+`~/.config/xdg-desktop-portal/kde-portals.conf` (named after your desktop) with
+`org.freedesktop.impl.portal.FileChooser=minice;kde` and every other line of the file that was in force (your own
+file is kept and comes back on uninstall). It takes effect after `systemctl --user restart xdg-desktop-portal`
+(`--restart-portal` does it) or the next login. `./uninstall.sh --file-dialogs` switches only the dialogs back;
+`./uninstall.sh` does it too. No global environment variable is changed.
+
+Which apps get it (they must ask the portal; checked in a KDE Plasma 6.8 test session where marked):
+
+| App | Uses it | Why |
+|---|---|---|
+| Brave, Chromium, Chrome | yes (checked: Brave 1.100, Ctrl+O and Save) | Chromium asks the portal first when its FileChooser is v3 or newer |
+| Electron apps (VS Code, Obsidian, Discord outside Flatpak) | yes, expected | Chromium's dialog code; `--xdg-portal-required-version` can raise the bar |
+| Flatpak and Snap apps (Discord, Bottles, Bambu Studio here) | yes | sandboxed apps can only use the portal |
+| Telegram Desktop | yes, expected | it asks the portal itself when one is running |
+| Firefox (not installed here) | only with `widget.use-xdg-desktop-portal.file-picker` = 1 in about:config | its default (2) uses the portal only inside Flatpak/Snap |
+| GTK 3 apps | only with `GTK_USE_PORTAL=1` | otherwise GTK draws its own dialog |
+| GTK 4 apps | inside Flatpak, or with `GDK_DEBUG=portals` | same |
+| KDE / Qt apps (Dolphin, Kate, Krita, kdialog) | no | KDE's own in-process dialog (KFileWidget); only `QT_QPA_PLATFORMTHEME=xdgdesktopportal` would route them, and that changes every Qt app |
+
 Run it with `minice-files [FOLDER | FILE | file:// URI]`; `--select FILE` (repeatable) opens FILE's folder with it
 selected, as does naming a file instead of a folder.
 
@@ -92,6 +116,8 @@ selected, as does naming a file instead of a folder.
 | `ui/` | Custom widgets: `file_view.rs` (one virtualised widget for grid and list, its own scroll physics), `tiles.rs` (what a file looks like), `progress.rs` (the copy bar) |
 | `tabs.rs`, `keys.rs`, `info.rs` | Tabs and their history; the keyboard; the information panel's data |
 | `filemanager1.rs` | `org.freedesktop.FileManager1` on D-Bus ("Show in folder") |
+| `portal/` | The file chooser portal backend (`--portal`): `request.rs` / `response.rs` (the portal's options and reply), `chooser.rs` (the seam: one dialog process per request), `service.rs` (D-Bus), `foreign.rs` (the asking window), `memory.rs` (last folder per app), `dialog/` (the dialog: Files' window in a chooser mode) |
+| `uri.rs` | `file://` URIs and paths, byte-exact |
 | `model.rs`, `lister.rs` | The folder model (sorted, filtered indices; incremental updates); listing streamed from worker threads, watched with inotify |
 | `ops/` | Copy, move, trash, delete, rename, new folder, duplicate, compress, undo; `jobs.rs` runs each on its own thread |
 | `thumbs.rs`, `kind.rs`, `places.rs` | Thumbnails (freedesktop cache), file kinds (extension, shared-mime-info, content), sidebar places and mounted disks |

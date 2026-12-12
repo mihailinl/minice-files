@@ -2,10 +2,11 @@
 
 Repos: `~/dev/minice-files` (app), `~/dev/minice-glass` (shared kit, `READY` = its HEAD; API in its README; apps'
 requests in its REQUESTS.md, all served on 2026-12-11).
-Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 116 (+1 ignored: the session's fake
+Target dir `~/buildfs/cargo-targets/minice-files`, `TMPDIR=~/buildfs/tmp`. Tests: files 153 (+1 ignored: the session's fake
 UDisks2), glass 62, `tools/test-install.sh`, vendored iced_tiny_skia 20 (`cd vendor/iced_tiny_skia && cargo test --features
 image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::compositor`), winit 3 (`cd vendor/winit && cargo test
---lib -- wayland`), `tools/pointer-churn.sh files` and glass `tools/output-churn.sh` (sessions), all green; clippy clean.
+--lib -- wayland`), `tools/pointer-churn.sh files` and glass `tools/output-churn.sh` (sessions),
+`tools/portal-session-test.sh SESSION bus|portal` (file chooser, sessions), all green; clippy clean.
 
 ## Works (compositor screenshots in `docs/screenshots/`, cropped like the handoff screens)
 - `grid.png` grid + info panel with text preview; `list.png` list (Downloads); `menu.png` context menu (flipped up)
@@ -117,7 +118,25 @@ image,geometry`), iced_wgpu 3 (`cd vendor/iced_wgpu && cargo test --lib window::
   - Launchers show their `Name=` in the user's language (glass `desktop_entry`); rename and Properties keep the file
     name; the info panel shows both (`docs/screenshots/launcher-*.png`).
 
+- Lane 2026-12-12 (file chooser, handoff v8 §6): `minice-files --portal` is an
+  `org.freedesktop.impl.portal.FileChooser` backend (`src/portal/`): OpenFile / SaveFile / SaveFiles, every option
+  parsed into `ChooserRequest` (request.rs), the reply built and checked against the request (response.rs), one dialog
+  process per request through the `Chooser` seam (chooser.rs: `--chooser-ui`, JSON in, one result line out; Close kills
+  it; it dies with the service; an updated binary starts new dialogs), last folder per app (memory.rs), xdg-foreign
+  parent (foreign.rs). The dialog is Files' own window in a chooser mode (`App::chooser`, `src/portal/dialog/`): six
+  variants, Replace sheet, choices, filters, New folder; Files' views gained sizes (`header::Bar`,
+  `sidebar::chooser_view`, `info_panel::preview_box`, `FileView::chooser`). `install.sh --file-dialogs` /
+  `uninstall.sh --file-dialogs` (README "File dialogs"). NOT installed on the owner's desktop (coordinator: only when
+  told). Shots: `docs/screenshots/chooser-*.png` (`tools/chooser-shot.sh SESSION NAME SCRIPT -- METHOD HANDLE opts`,
+  fixture `tools/chooser-fixture.sh`). Brave in a session: Ctrl+O -> this dialog -> the file opened in Brave.
+
 ## Left, in priority order
+- File chooser: the dialog opens centred on the screen, not on the asking window (KWin places it before
+  `set_parent_of` arrives; winit maps first), and the asking window is not dimmed (needs a modal xdg-dialog): both
+  wait on a winit hook asked for in minice-glass REQUESTS.md (2026-12-12). Not done: Recent in the sidebar (needs a
+  virtual folder from recently-used.xbel with each file's location), the 300 ms rise of the dialog (iced has no
+  transforms; KWin's open animation runs), the rows' stagger is Files' (22 ms / 330 ms, not 20 / 280). Devices show
+  mounted disks only (a dialog does not unlock or mount).
 - tiny-skia scrolling (the fallback) still repaints the whole view: 31 fps for a big grid. The real fix is scrolling by
   blitting in iced_tiny_skia's compositor: detect a layer whose primitives all moved by one whole-pixel dy since the
   buffer's age, memmove its region, damage only the exposed strip, what changed besides, the corners of quads under it
