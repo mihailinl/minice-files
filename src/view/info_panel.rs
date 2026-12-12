@@ -93,6 +93,5 @@ pub fn view(app: &App, v: f32) -> Element<'_, Message> {
     let buttons = row![open, second].spacing(6);
 
     let body = column![preview, title, facts, Space::new().height(Length::Fill), buttons].spacing(14);
-    let slide = 14.0 * (1.0 - v);
-    container(body).width(INFO_W).height(Length::Fill).padding(Padding { top: 0.0, right: 6.0, bottom: 6.0, left: 14.0 + slide }).into()
+    container(body).width(INFO_W).height(Length::Fill).padding(Padding { top: 0.0, right: 6.0, bottom: 6.0, left: 14.0 }).into()
 }

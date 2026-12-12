@@ -24,7 +24,8 @@ impl App {
         let info_v = if self.info_shown() || self.motion.info.running(now) { self.motion.info.value(now) } else { 0.0 };
         let mut body = row![sidebar::view(self), pane::view(self)].height(Length::Fill);
         if info_v > 0.001 && (self.info_shown() || self.motion.info.target() == 0.0) {
-            body = body.push(info_panel::view(self, info_v));
+            // it slides by its width: the content pane widens and narrows with it, both ways
+            body = body.push(minice_glass::reveal::reveal(info_panel::view(self, info_v), INFO_W, INFO_W * info_v));
         }
         let body = container(body).padding(Padding { top: 0.0, right: BODY_PAD, bottom: BODY_PAD, left: 0.0 });
         let main = column![
