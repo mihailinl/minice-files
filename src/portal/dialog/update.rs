@@ -55,6 +55,21 @@ impl App {
         Task::none()
     }
 
+    /// What the Recent place lists for this request: the files it can take under the filter that is on (Open), or the
+    /// folders recent files are in (Save and the folder variants: a place to save into, or the folder to pick).
+    pub(crate) fn recent_want(&self) -> crate::recent::Want {
+        use crate::recent::Want;
+        match self.chooser.as_ref() {
+            Some(ui) if ui.variant.picks_folder() || ui.variant == Variant::Save => Want::Folders,
+            Some(ui) => {
+                let v = ui.variant;
+                let filter = ui.filter.and_then(|i| ui.req.filters.get(i)).cloned();
+                Want::Files(Box::new(move |name| allowed(v, filter.as_ref(), name, false)))
+            }
+            None => Want::Files(Box::new(|_| true)),
+        }
+    }
+
     /// The selection as the footer sees it: the files it can take, or the one folder selected.
     pub fn chooser_selection(&self) -> Selection {
         let Some(ui) = self.chooser.as_ref() else { return Selection::default() };
@@ -77,6 +92,12 @@ impl App {
 
     fn chooser_finish(&mut self, r: ChooserResult) -> Task<Message> {
         if let Some(ui) = self.chooser.as_ref() {
+            // the files opened or saved go to the desktop's recent files, as GTK's dialog does (not a folder picked)
+            if let (ChooserResult::Chosen(c), false) = (&r, ui.variant.picks_folder()) {
+                if let Err(e) = crate::recent::record(&c.paths) {
+                    eprintln!("minice file chooser: recent files not updated ({e})");
+                }
+            }
             let _ = ANSWER.set(ui.finish(r));
         }
         iced::exit()
@@ -232,7 +253,13 @@ impl App {
                     return self.chooser_finish(ChooserResult::Cancelled);
                 }
             }
-            Msg::Filter(i) => ui.filter = Some(i),
+            Msg::Filter(i) => {
+                ui.filter = Some(i);
+                // Recent lists only what the filter takes: list it again
+                if crate::recent::is_dir(&self.listing.dir) {
+                    self.reload();
+                }
+            }
             Msg::Choice(i, value) => {
                 if let Some(c) = ui.choices.get_mut(i) {
                     *c = value;

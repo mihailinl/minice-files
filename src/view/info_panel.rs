@@ -26,7 +26,7 @@ fn fact<'a>(k: &'a str, v: String, mono: bool, color: Color, t: &Tokens) -> Elem
 pub fn preview_box<'a>(app: &'a App, path: &std::path::Path, kind: crate::kind::Kind, name: &str, is_dir: bool, info: Option<&'a std::sync::Arc<crate::info::Info>>, height: f32, tile: (f32, f32, f32), v: f32) -> Element<'a, Message> {
     let t = &app.glass.tokens.faded(v);
     let special = app.places.iter().find(|p| p.path == path).and_then(|p| tiles::special_of(p.icon)).unwrap_or(tiles::Special::None);
-    let (hue, g) = tiles::tile(kind, name, is_dir, special);
+    let (hue, g) = if crate::recent::is_dir(path) { ("honey", minice_glass::glyph::CLOCK) } else { tiles::tile(kind, name, is_dir, special) };
     let big: Element<'_, Message> = titlebar::tile(t, hue, g, tile.0, tile.1, tile.2, true).into();
     let inner: Element<'_, Message> = match info.map(|i| &i.preview) {
         Some(Preview::Image(h)) => image(h.clone()).width(Length::Fill).height(Length::Fill).content_fit(iced::ContentFit::Cover).border_radius(16.0).opacity(v).into(),

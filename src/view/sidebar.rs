@@ -120,13 +120,21 @@ fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, under: Option<Under>) -> El
     crate::ui::right_click::right_click(row, move |at| Message::PlaceMenu(place.clone(), at)).into()
 }
 
-/// The file chooser's sidebar (§6, 184 wide, rows 34): Home, Desktop, Documents, Downloads, Pictures, Projects, then
-/// Devices (the mounted ones: a dialog does not unlock or mount disks); no Network, no Trash.
+/// The chooser's Recent place, when the desktop keeps recent files (`crate::recent`).
+static RECENT: std::sync::LazyLock<Option<Place>> = std::sync::LazyLock::new(|| {
+    crate::recent::enabled().then(|| Place { name: "Recent".into(), path: crate::recent::dir(), icon: crate::places::PlaceIcon::Recent, space: None, volume: None })
+});
+
+/// The file chooser's sidebar (§6, 184 wide, rows 34): Recent, Home, Desktop, Documents, Downloads, Pictures,
+/// Projects, then Devices (the mounted ones: a dialog does not unlock or mount disks); no Network, no Trash.
 pub fn chooser_view(app: &App) -> Element<'_, Message> {
     const CHOOSER_ROW: f32 = 34.0;
     let t = &app.glass.tokens;
     let mut col = Column::new().spacing(GAP).width(Length::Fill);
     use crate::places::PlaceIcon;
+    if let Some(recent) = RECENT.as_ref() {
+        col = col.push(place_row(app, recent, CHOOSER_ROW, None));
+    }
     for p in app.places.iter().filter(|p| !matches!(p.icon, PlaceIcon::Music | PlaceIcon::Videos)) {
         col = col.push(place_row(app, p, CHOOSER_ROW, None));
     }

@@ -1094,6 +1094,9 @@ impl<'a, Message> FileView<'a, Message> {
         let checks = self.chooser.as_ref().is_some_and(|c| c.checks);
         let target = self.drop_target(st, b);
         let muted = with_alpha(t.muted, t.muted.a * alpha);
+        // the Recent place: rows show where each file lives, and the date is when it was used
+        let recent = crate::recent::is_dir(&self.listing.dir);
+        let home = recent.then(crate::ops::trash::home_dir);
         r.with_layer(rows, |r| {
             let mut edges = Vec::new();
             let mut glyphs = Vec::new();
@@ -1132,7 +1135,15 @@ impl<'a, Message> FileView<'a, Message> {
                     let avail = c.size - 12.0 - tx;
                     // the chooser's mockup cuts names at the end, Files' in the middle
                     let name = if lm.chooser { st.fitter.borrow_mut().end::<P>(e.shown_name(), avail, 14.0, SANS) } else { st.fitter.borrow_mut().middle::<P>(e.shown_name(), avail, 14.0, SANS) };
-                    texts.push((text_spec(name, avail + 8.0, alignment::Horizontal::Left, 14.0, SANS), Point::new(tx, cy), with_alpha(t.ink, t.ink.a * ia)));
+                    // an entry from elsewhere (Recent) says where it lives, under its name (§6)
+                    let (name_y, place) = match (e.dir(), home.as_deref()) {
+                        (Some(d), Some(home)) => (cy - 8.0, Some(st.fitter.borrow_mut().middle::<P>(&crate::info::tilde(d, home), avail, 12.0, SANS))),
+                        _ => (cy, None),
+                    };
+                    texts.push((text_spec(name, avail + 8.0, alignment::Horizontal::Left, 14.0, SANS), Point::new(tx, name_y), with_alpha(t.ink, t.ink.a * ia)));
+                    if let Some(place) = place {
+                        texts.push((text_spec(place, avail + 8.0, alignment::Horizontal::Left, 12.0, SANS), Point::new(tx, cy + 9.0), with_alpha(t.muted, t.muted.a * ia)));
+                    }
                 }
                 let sc = with_alpha(t.muted, t.muted.a * ia);
                 let size = match (e.is_dir(), self.chooser.as_ref()) {
@@ -1177,7 +1188,7 @@ impl<'a, Message> FileView<'a, Message> {
                 &[
                     (SortKey::Name, "Name", c.name + 14.0, c.size - c.name - 26.0, false),
                     (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
-                    (SortKey::Modified, "Modified", c.modified + 12.0, c.end - c.modified - 26.0, true),
+                    (SortKey::Modified, if recent { "Used" } else { "Modified" }, c.modified + 12.0, c.end - c.modified - 26.0, true),
                 ]
             } else {
                 &[

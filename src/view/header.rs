@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 /// The crumbs of a folder: (name, path) from its root (Home, or `/`) down to it.
 pub fn crumbs(dir: &Path, home: &Path, trash_files: &Path) -> Vec<(String, PathBuf)> {
+    if crate::recent::is_dir(dir) {
+        return vec![("Recent".into(), dir.to_path_buf())];
+    }
     let (root, root_name) = if dir.starts_with(trash_files) {
         (trash_files.to_path_buf(), "Trash".to_string())
     } else if dir.starts_with(home) {
@@ -226,6 +229,7 @@ mod tests {
         let c = crumbs(Path::new("/home/u/.local/share/Trash/files/old"), h, tr);
         assert_eq!(c.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["Trash", "old"]);
         assert_eq!(crumbs(h, h, tr).len(), 1);
+        assert_eq!(crumbs(&crate::recent::dir(), h, tr), vec![("Recent".to_string(), crate::recent::dir())]);
     }
 
     #[test]

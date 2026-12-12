@@ -39,6 +39,25 @@ touch -d "today 13:05" "$h/Projects/astra"; touch -d "$y-12-08 10:00" "$h/Projec
 touch -d "$y-11-21 10:00" "$h/Projects/astra-hotkey"; touch -d "$y-11-30 10:00" "$h/Projects/astra-registry"
 touch -d "$y-12-02 10:00" "$h/Projects/AstraAudio"; touch -d "$y-12-06 10:00" "$h/Projects/AstraPlugins"
 touch -d "$y-11-15 10:00" "$h/Projects/five-nights-with-astra"; touch -d "today 05:40" "$h/Projects/minice"
+# Recent (recently-used.xbel, as GTK writes it): files in four folders, one gone, one private (not shown)
+mkdir -p "$h/.local/share"
+bm() { # FILE WHEN [private]
+  local t; t=$(date -u -d "$2" +%Y-%m-%dT%H:%M:%S.000000Z)
+  printf '  <bookmark href="file://%s" added="%s" modified="%s" visited="%s">\n    <info>\n      <metadata owner="http://freedesktop.org">\n        <mime:mime-type type="application/octet-stream"/>%s\n        <bookmark:applications>\n          <bookmark:application name="Brave" exec="&apos;brave %%u&apos;" modified="%s" count="1"/>\n        </bookmark:applications>\n      </metadata>\n    </info>\n  </bookmark>\n' \
+    "$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$1")" "$t" "$t" "$t" "${3:+<bookmark:private/>}" "$t"
+}
+{
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0"\n      xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks"\n      xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info"\n>\n'
+  bm "$h/Pictures/aurora.jpg" "20 minutes ago"
+  bm "$h/Downloads/am5-b850m-manual.pdf" "2 hours ago"
+  bm "$h/Projects/astra/file-3" "yesterday 18:20"
+  bm "$h/Pictures/logo-sketch.md" "$y-12-08 16:00"
+  bm "$h/Downloads/gone-long-ago.txt" "$y-12-07 12:00"
+  bm "$h/Downloads/Screenshot_20261209_133012.png" "$y-12-06 11:30"
+  bm "$h/Pictures/night-drive.jpg" "$y-12-05 10:00" private
+  bm "$h/Downloads/Geist-v1.5.zip" "$y-12-02 09:00"
+  printf '</xbel>\n'
+} >"$h/.local/share/recently-used.xbel"
 # launchers for the asking apps' names and tiles in the header (only the session reads them)
 apps=$h/.local/share/applications; mkdir -p "$apps"
 printf '[Desktop Entry]\nType=Application\nName=Brave\nIcon=brave-browser\nExec=true\n' >"$apps/com.brave.Browser.desktop"

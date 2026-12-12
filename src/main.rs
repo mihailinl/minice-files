@@ -16,6 +16,7 @@ mod ops;
 mod places;
 mod portal;
 mod properties;
+mod recent;
 mod script;
 mod tabs;
 #[cfg(test)]

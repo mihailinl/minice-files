@@ -59,6 +59,7 @@ pub fn special_glyph(s: Special) -> &'static str {
 
 pub fn place_glyph(p: PlaceIcon) -> &'static str {
     match p {
+        PlaceIcon::Recent => g::CLOCK,
         PlaceIcon::Home => g::HOME,
         PlaceIcon::Desktop => g::DESKTOP,
         PlaceIcon::Documents => g::DOC,

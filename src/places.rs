@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceIcon {
+    /// the file chooser's Recent place (`crate::recent`)
+    Recent,
     Home,
     Desktop,
     Documents,

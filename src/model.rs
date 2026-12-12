@@ -33,12 +33,14 @@ pub struct Extra {
     pub raw: Option<Box<std::ffi::OsStr>>,
     /// What the grid and the list show instead of the file name: a launcher's `Name=` in the user's language.
     pub label: Option<Box<str>>,
+    /// The folder the entry is in, when it is not the listing's (the chooser's Recent place lists files from anywhere).
+    pub dir: Option<Box<std::path::Path>>,
 }
 
 impl Extra {
     /// None when there is nothing to keep.
     pub fn boxed(raw: Option<Box<std::ffi::OsStr>>, label: Option<Box<str>>) -> Option<Box<Extra>> {
-        (raw.is_some() || label.is_some()).then(|| Box::new(Extra { raw, label }))
+        (raw.is_some() || label.is_some()).then(|| Box::new(Extra { raw, label, dir: None }))
     }
 }
 
@@ -54,6 +56,10 @@ impl Entry {
     }
     pub fn os_name(&self) -> &std::ffi::OsStr {
         self.extra.as_ref().and_then(|x| x.raw.as_deref()).unwrap_or_else(|| std::ffi::OsStr::new(&*self.name))
+    }
+    /// The folder the entry is in when it is not the listing's (Recent).
+    pub fn dir(&self) -> Option<&std::path::Path> {
+        self.extra.as_ref().and_then(|x| x.dir.as_deref())
     }
     /// A launcher's own name, when it has one.
     pub fn label(&self) -> Option<&str> {
@@ -216,7 +222,8 @@ impl Listing {
     }
 
     pub fn path_of(&self, idx: u32) -> PathBuf {
-        self.dir.join(self.entries[idx as usize].os_name())
+        let e = &self.entries[idx as usize];
+        e.dir().unwrap_or(&self.dir).join(e.os_name())
     }
 
     /// Append a batch from the lister: sort the (small) batch and merge it into `order` in one pass.

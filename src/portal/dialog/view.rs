@@ -203,7 +203,13 @@ impl App {
         } else {
             boxed
         };
-        let meta = if is_dir {
+        let meta = if crate::recent::is_dir(&path) {
+            // the Recent place itself: how many it lists
+            match self.listing.order.len() {
+                1 => "1 item".to_string(),
+                n => format!("{n} items"),
+            }
+        } else if is_dir {
             match info.and_then(|i| i.items) {
                 Some(1) => "1 item".to_string(),
                 Some(n) => format!("{n} items"),
@@ -246,7 +252,9 @@ impl App {
             }
             Variant::Folder | Variant::SaveMany => {
                 let target = sel.folder.clone().unwrap_or_else(|| self.listing.dir.clone());
-                let path = row![glyph::icon(glyph::FOLDER, 16.0, 1.6, t.muted), text(super::tilde(&target, &home)).size(13).font(MONO).color(t.ink).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
+                // in Recent nothing is the folder until one is selected
+                let (shown, ink) = if crate::recent::is_dir(&target) { ("Select a folder".to_string(), t.muted) } else { (super::tilde(&target, &home), t.ink) };
+                let path = row![glyph::icon(glyph::FOLDER, 16.0, 1.6, t.muted), text(shown).size(13).font(MONO).color(ink).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
                 if ui.variant == Variant::SaveMany {
                     r = r.push(save_many_tiles(ui, t)).push(label(save_many_label(ui), 13.0, t.muted));
                 } else {
@@ -309,7 +317,7 @@ impl App {
                 .center_y(36),
             );
         }
-        let (caption, off) = accept_label(&ui.req, ui.variant, &sel, &ui.name);
+        let (caption, off) = accept_label(&ui.req, ui.variant, &self.listing.dir, &sel, &ui.name);
         r = r.push(pill("Cancel".into(), Some(c(Msg::Cancel)), t.field, t.ink, false, 18.0, 0.0, t));
         r = r.push(pill(caption, (!off).then(|| c(Msg::Accept)), t.accent, t.on_accent, true, 20.0, 96.0, t));
         let rule = t.white(0.06);

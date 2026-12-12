@@ -80,7 +80,7 @@ impl App {
                     self.open_idx(i);
                 }
             }
-            Key::Named(Named::ArrowUp) if mods.alt() => {
+            Key::Named(Named::ArrowUp) if mods.alt() && !crate::recent::is_dir(&self.listing.dir) => {
                 if let Some(p) = self.listing.dir.parent() {
                     let p = p.to_path_buf();
                     self.open_dir(p, true);

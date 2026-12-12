@@ -115,20 +115,22 @@ pub struct Selection {
 }
 
 /// The accept button's text and whether it is off (§6 table; `accept_label` from the request wins, except where the
-/// button opens a folder or counts files).
-pub fn accept_label(req: &ChooserRequest, v: Variant, sel: &Selection, name: &str) -> (String, bool) {
+/// button opens a folder or counts files). `dir` is the folder shown: in the Recent place there is none to save into,
+/// so only a selected folder can be taken there.
+pub fn accept_label(req: &ChooserRequest, v: Variant, dir: &Path, sel: &Selection, name: &str) -> (String, bool) {
     let custom = req.accept_label.as_deref().map(strip_mnemonic).filter(|l| !l.is_empty());
+    let no_folder = crate::recent::is_dir(dir) && sel.folder.is_none();
     match v {
         Variant::OpenMany => {
             let n = sel.files.len();
             (if n > 0 { format!("{} {n}", custom.unwrap_or_else(|| "Open".into())) } else { custom.unwrap_or_else(|| "Open".into()) }, n == 0)
         }
         Variant::Save if sel.folder.is_some() => ("Open".into(), false),
-        Variant::Save => (custom.unwrap_or_else(|| "Save".into()), name.trim().is_empty()),
+        Variant::Save => (custom.unwrap_or_else(|| "Save".into()), name.trim().is_empty() || no_folder),
         Variant::Open if sel.folder.is_some() => ("Open".into(), false),
         Variant::Open => (custom.unwrap_or_else(|| "Open".into()), sel.files.is_empty()),
-        Variant::Folder => (custom.unwrap_or_else(|| "Select".into()), false),
-        Variant::SaveMany => (custom.unwrap_or_else(|| "Save here".into()), false),
+        Variant::Folder => (custom.unwrap_or_else(|| "Select".into()), no_folder),
+        Variant::SaveMany => (custom.unwrap_or_else(|| "Save here".into()), no_folder),
     }
 }
 
@@ -145,13 +147,17 @@ pub enum Action {
 
 /// The rules of the accept button (§6: "The accept button opens a selected folder instead of accepting").
 /// `kind_of` says what is at a path: `Some(true)` a folder, `Some(false)` something else, `None` nothing (injected
-/// for tests).
+/// for tests). `dir` is the folder shown; the Recent place is none (nothing is saved or chosen "in" it).
 pub fn accept(v: Variant, dir: &Path, sel: &Selection, name: &str, kind_of: impl Fn(&Path) -> Option<bool>) -> Action {
     let chosen = |paths: Vec<PathBuf>| Action::Finish(ChooserResult::Chosen(Chosen { paths, ..Default::default() }));
+    let virtual_dir = crate::recent::is_dir(dir);
     match v {
         Variant::Save => {
             if let Some(f) = &sel.folder {
                 return Action::Navigate(f.clone());
+            }
+            if virtual_dir {
+                return Action::Nothing;
             }
             let name = name.trim();
             if name.is_empty() || name.contains('/') || name == "." || name == ".." {
@@ -175,7 +181,11 @@ pub fn accept(v: Variant, dir: &Path, sel: &Selection, name: &str, kind_of: impl
             }
             chosen(sel.files.clone())
         }
-        Variant::Folder | Variant::SaveMany => chosen(vec![sel.folder.clone().unwrap_or_else(|| dir.to_path_buf())]),
+        Variant::Folder | Variant::SaveMany => match &sel.folder {
+            Some(f) => chosen(vec![f.clone()]),
+            None if virtual_dir => Action::Nothing,
+            None => chosen(vec![dir.to_path_buf()]),
+        },
     }
 }
 
@@ -335,18 +345,25 @@ mod tests {
     fn accept_labels() {
         let none = Selection::default();
         let open = req(Method::OpenFile, vec![]);
-        assert_eq!(accept_label(&open, Variant::Open, &none, ""), ("Open".into(), true));
+        assert_eq!(accept_label(&open, Variant::Open, Path::new("/d"), &none, ""), ("Open".into(), true));
         let one = Selection { files: vec!["/a".into()], folder: None };
-        assert_eq!(accept_label(&open, Variant::Open, &one, ""), ("Open".into(), false));
+        assert_eq!(accept_label(&open, Variant::Open, Path::new("/d"), &one, ""), ("Open".into(), false));
         let three = Selection { files: vec!["/a".into(), "/b".into(), "/c".into()], folder: None };
-        assert_eq!(accept_label(&open, Variant::OpenMany, &three, ""), ("Open 3".into(), false));
+        assert_eq!(accept_label(&open, Variant::OpenMany, Path::new("/d"), &three, ""), ("Open 3".into(), false));
         let save = req(Method::SaveFile, vec![("accept_label", Value::from("_Export"))]);
-        assert_eq!(accept_label(&save, Variant::Save, &none, "x.png"), ("Export".into(), false));
-        assert_eq!(accept_label(&save, Variant::Save, &none, "  "), ("Export".into(), true));
+        assert_eq!(accept_label(&save, Variant::Save, Path::new("/d"), &none, "x.png"), ("Export".into(), false));
+        assert_eq!(accept_label(&save, Variant::Save, Path::new("/d"), &none, "  "), ("Export".into(), true));
         let folder = Selection { files: vec![], folder: Some("/d".into()) };
-        assert_eq!(accept_label(&save, Variant::Save, &folder, "x"), ("Open".into(), false), "a selected folder opens");
-        assert_eq!(accept_label(&open, Variant::Folder, &none, ""), ("Select".into(), false));
-        assert_eq!(accept_label(&open, Variant::SaveMany, &none, ""), ("Save here".into(), false));
+        assert_eq!(accept_label(&save, Variant::Save, Path::new("/d"), &folder, "x"), ("Open".into(), false), "a selected folder opens");
+        assert_eq!(accept_label(&open, Variant::Folder, Path::new("/d"), &none, ""), ("Select".into(), false));
+        assert_eq!(accept_label(&open, Variant::SaveMany, Path::new("/d"), &none, ""), ("Save here".into(), false));
+        // the Recent place: nothing to save into unless a folder is selected
+        let recent = crate::recent::dir();
+        assert_eq!(accept_label(&save, Variant::Save, &recent, &none, "x.png"), ("Export".into(), true));
+        assert_eq!(accept_label(&save, Variant::Save, &recent, &folder, "x.png"), ("Open".into(), false));
+        assert_eq!(accept_label(&open, Variant::Folder, &recent, &none, ""), ("Select".into(), true));
+        assert_eq!(accept_label(&open, Variant::SaveMany, &recent, &folder, ""), ("Save here".into(), false));
+        assert_eq!(accept_label(&open, Variant::Open, &recent, &one, ""), ("Open".into(), false));
     }
 
     #[test]
@@ -369,6 +386,14 @@ mod tests {
         assert_eq!(accept(Variant::OpenMany, dir, &none, "", nothing), Action::Nothing);
         let two = Selection { files: vec![dir.join("a"), dir.join("b")], folder: None };
         assert_eq!(accept(Variant::OpenMany, dir, &two, "", nothing), Action::Finish(ChooserResult::Chosen(Chosen { paths: two.files.clone(), ..Default::default() })));
+        // the Recent place is not a folder: a file or a selected folder is taken, never "recent:///name"
+        let recent = crate::recent::dir();
+        assert_eq!(accept(Variant::Save, &recent, &none, "a.jpg", nothing), Action::Nothing);
+        assert_eq!(accept(Variant::Save, &recent, &folder, "a.jpg", nothing), Action::Navigate(dir.join("Sub")));
+        assert_eq!(accept(Variant::Folder, &recent, &none, "", nothing), Action::Nothing);
+        assert_eq!(accept(Variant::SaveMany, &recent, &folder, "", nothing), fin("/home/u/Downloads/Sub"));
+        let one = Selection { files: vec![dir.join("a")], folder: None };
+        assert_eq!(accept(Variant::Open, &recent, &one, "", nothing), fin("/home/u/Downloads/a"));
     }
 
     #[test]

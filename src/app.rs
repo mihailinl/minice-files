@@ -468,8 +468,13 @@ impl App {
             self.tabs.cur_mut().visit(path.clone());
         }
         self.pool.set_wanted(Vec::new());
-        lister::spawn_list(path.clone(), gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
-        lister::spawn_watch(path, gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
+        if crate::recent::is_dir(&path) {
+            self.listing.sort = crate::recent::SORT;
+            crate::recent::spawn_list(gen, self.current.clone(), self.recent_want(), sink(&self.tx, |e| Message::List(Arc::new(e))));
+        } else {
+            lister::spawn_list(path.clone(), gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
+            lister::spawn_watch(path, gen, self.current.clone(), sink(&self.tx, |e| Message::List(Arc::new(e))));
+        }
         self.refresh_info();
     }
 
@@ -513,8 +518,11 @@ impl App {
         self.tabs.cur().can_forward()
     }
 
-    /// A folder's name for people: "Home", "Trash", "System" for `/`.
+    /// A folder's name for people: "Home", "Trash", "System" for `/`, "Recent" for the chooser's Recent place.
     pub fn dir_name(&self, d: &Path) -> String {
+        if crate::recent::is_dir(d) {
+            return "Recent".into();
+        }
         if d == ops::trash::home_dir() {
             return "Home".into();
         }
@@ -531,6 +539,9 @@ impl App {
     /// The glyph of a folder (tabs): its place's (Downloads, Pictures, a drive, the Trash), code for projects,
     /// else a plain folder.
     pub fn dir_glyph(&self, d: &Path) -> &'static str {
+        if crate::recent::is_dir(d) {
+            return minice_glass::glyph::CLOCK;
+        }
         if d.starts_with(self.trash.home.join("files")) {
             return minice_glass::glyph::TRASH;
         }
