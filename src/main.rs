@@ -35,13 +35,8 @@ const APP_ID: &str = "minice-files";
 
 fn main() -> iced::Result {
     let t0 = std::time::Instant::now();
-    // Renderer by measurement: tiny-skia keeps PSS near 25 MB against about 110 MB for wgpu and holds the display
-    // rate scrolling 100k entries; the vendored softbuffer keeps the window's alpha for the blur behind it.
-    // ICED_BACKEND still overrides.
-    if std::env::var_os("ICED_BACKEND").is_none() {
-        // SAFETY: first thing in main, no other threads yet.
-        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
-    }
+    // The renderer is tiny-skia only (no wgpu in the build): PSS near 25 MB against about 110 MB for wgpu, and the
+    // vendored softbuffer keeps the window's alpha for the blur behind it.
     // The font database scan is the slowest part of the first frame: start it now, in parallel with the Wayland
     // connection and the window; the renderer later finds it ready.
     if std::env::var_os("MINICE_FILES_NO_PREWARM").is_none() {
