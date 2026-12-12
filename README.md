@@ -93,7 +93,8 @@ selected, as does naming a file instead of a folder.
 | `filemanager1.rs` | `org.freedesktop.FileManager1` on D-Bus ("Show in folder") |
 | `model.rs`, `lister.rs` | The folder model (sorted, filtered indices; incremental updates); listing streamed from worker threads, watched with inotify |
 | `ops/` | Copy, move, trash, delete, rename, new folder, duplicate, compress, undo; `jobs.rs` runs each on its own thread |
-| `thumbs.rs`, `kind.rs`, `places.rs` | Thumbnails (freedesktop cache), file kinds (extension, shared-mime-info, content), sidebar places and devices |
+| `thumbs.rs`, `kind.rs`, `places.rs` | Thumbnails (freedesktop cache), file kinds (extension, shared-mime-info, content), sidebar places and mounted disks |
+| `udisks/`, `volumes.rs`, `devices.rs` | Disks through UDisks2 (drives that are not mounted, locked LUKS containers, mount / unlock / lock / eject, live plug and unplug; a fake UDisks2 for tests), what Files does with them, a mounted disk's facts from sysfs |
 | `dnd.rs`, `opener.rs` | Wayland drag and drop and the file clipboard; opening files, Open with, a terminal |
 | `script.rs` | Scripted runs for screenshots and measurements (`--script FILE`) |
 
@@ -109,7 +110,8 @@ crates (a softbuffer that keeps the alpha channel, tiny-skia rendering fixes); `
   `tools/gen-fixture.py` build test folders. All of them write only under `~/buildfs/tmp/files-test-*`.
 - Environment: `MINICE_GLASS=0` (opaque window), `MINICE_BUTTONS=minice|circles`, `MINICE_REDUCED_MOTION=1`,
   `MINICE_FILES_TRACE=1` (timings), `MINICE_FILES_THROTTLE_MS` (slow copies), `MINICE_FILES_NO_DBUS=1` (do not take
-  the FileManager1 name), `ICED_BACKEND=wgpu` (GPU renderer instead of tiny-skia).
+  the FileManager1 name), `MINICE_FILES_UDISKS_BUS=ADDRESS` (UDisks2 on another bus: `tools/fake-udisks.sh start`
+  runs a fake one with a locked stick; `tools/vfiles.sh` never hands a session the real UDisks2).
 
 ## Limits
 
