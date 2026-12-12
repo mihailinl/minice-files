@@ -784,7 +784,7 @@ impl App {
                 if let Some(id) = id {
                     // our own Wayland objects on iced's connection: drag-out, drop-in, blur, shadow
                     let raw = window::run(id, |w| (Dnd::attach(w), WindowFx::attach(w).map(Arc::new))).map(|(d, f)| Message::WindowRaw(d, f));
-                    return Task::batch([raw.chain(window::size(id).map(Message::WindowSized)), self.chooser_window(id)]);
+                    return raw.chain(window::size(id).map(Message::WindowSized));
                 }
             }
             Message::WindowRaw(d, fx) => {

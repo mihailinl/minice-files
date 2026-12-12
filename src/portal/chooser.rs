@@ -38,6 +38,17 @@ pub fn result_line(r: &ChooserResult) -> String {
     format!("{RESULT_PREFIX}{}", serde_json::to_string(r).expect("results serialize"))
 }
 
+/// The binary's path for new dialogs. After an update replaced the file, Linux reports the running one as
+/// "PATH (deleted)": the dialogs then start the new binary at PATH (the service keeps running the old one).
+fn live_path(exe: &std::path::Path) -> std::path::PathBuf {
+    let s = exe.as_os_str().as_encoded_bytes();
+    match s.strip_suffix(b" (deleted)") {
+        // SAFETY: a prefix of a valid OsStr's encoded bytes, cut at an ASCII boundary
+        Some(p) => unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(p) }.into(),
+        None => exe.to_path_buf(),
+    }
+}
+
 /// Runs `program args...` per dialog (by default this binary with `--chooser-ui`).
 pub struct ProcessChooser {
     pub program: std::path::PathBuf,
@@ -46,7 +57,7 @@ pub struct ProcessChooser {
 
 impl ProcessChooser {
     pub fn this_binary() -> ProcessChooser {
-        let program = std::env::current_exe().unwrap_or_else(|_| "minice-files".into());
+        let program = std::env::current_exe().map(|p| live_path(&p)).unwrap_or_else(|_| "minice-files".into());
         ProcessChooser { program, args: vec!["--chooser-ui".into()] }
     }
 }
@@ -126,6 +137,12 @@ mod tests {
 
     fn sh(script: &str) -> ProcessChooser {
         ProcessChooser { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()] }
+    }
+
+    #[test]
+    fn an_updated_binary_starts_the_new_dialogs() {
+        assert_eq!(live_path(Path::new("/home/u/.local/bin/minice-files (deleted)")), PathBuf::from("/home/u/.local/bin/minice-files"));
+        assert_eq!(live_path(Path::new("/usr/bin/minice-files")), PathBuf::from("/usr/bin/minice-files"));
     }
 
     #[test]

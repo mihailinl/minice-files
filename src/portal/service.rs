@@ -45,7 +45,12 @@ impl FileChooser {
             response::ChooserResult::Failed(e) => format!(" ({e})"),
             _ => String::new(),
         };
-        eprintln!("minice file chooser: {method:?} for {app_id:?} -> {code}{why}, {} uri(s), {} ms", uri_count(&results), t0.elapsed().as_millis());
+        let parent = match req.parent {
+            super::request::Parent::None => "none",
+            super::request::Parent::Wayland(_) => "wayland",
+            super::request::Parent::X11(_) => "x11",
+        };
+        eprintln!("minice file chooser: {method:?} for {app_id:?} (parent {parent}) -> {code}{why}, {} uri(s), {} ms", uri_count(&results), t0.elapsed().as_millis());
         (code, results)
     }
 }

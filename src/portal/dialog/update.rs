@@ -59,24 +59,37 @@ impl App {
         let Some(ui) = self.chooser.as_ref() else { return Task::none() };
         self.info_open = ui.variant.has_preview();
         self.mode = crate::ui::file_view::Mode::List;
+        let parent = self.chooser_parent_task();
+        let Some(ui) = self.chooser.as_ref() else { return parent };
         if ui.variant == Variant::Save {
             let end = super::stem_end(&ui.name);
-            return Task::batch([iced::widget::operation::focus(NAME_ID), iced::widget::operation::select_range(NAME_ID, 0, end)]);
+            return Task::batch([parent, iced::widget::operation::focus(NAME_ID), iced::widget::operation::select_range(NAME_ID, 0, end)]);
         }
-        Task::none()
+        parent
     }
 
-    /// Once the window exists: sit over the asking app's window (xdg-foreign), when it said which one.
-    pub(crate) fn chooser_window(&self, id: window::Id) -> Task<Message> {
+    /// Sit over the asking app's window (xdg-foreign), when it said which one: asked for at boot, so the parent is
+    /// set as early as iced lets us reach the window.
+    pub(crate) fn chooser_parent_task(&self) -> Task<Message> {
         let Some(crate::portal::request::Parent::Wayland(handle)) = self.chooser.as_ref().map(|c| c.req.parent.clone()) else { return Task::none() };
-        window::run(id, move |w| match foreign::attach(w, &handle) {
-            Ok(i) => Some(ParentHandle(Arc::new(i))),
-            Err(e) => {
-                eprintln!("minice file chooser: no parent window ({e:?})");
-                None
-            }
-        })
-        .map(|p| Message::Chooser(Msg::Parent(p)))
+        window::oldest()
+            .then(move |id| {
+                let handle = handle.clone();
+                match id {
+                    Some(id) => window::run(id, move |w| match foreign::attach(w, &handle) {
+                        Ok(i) => {
+                            eprintln!("minice file chooser: over the asking window (xdg-foreign)");
+                            Some(ParentHandle(Arc::new(i)))
+                        }
+                        Err(e) => {
+                            eprintln!("minice file chooser: no parent window ({e:?})");
+                            None
+                        }
+                    }),
+                    None => Task::done(None),
+                }
+            })
+            .map(|p| Message::Chooser(Msg::Parent(p)))
     }
 
     /// The selection as the footer sees it: the files it can take, or the one folder selected.
