@@ -16,6 +16,8 @@ if [[ ${1:-} == stop ]]; then
 fi
 [[ ${1:-} == -- ]] && shift
 [[ -s $pidf ]] && kill "$(cat "$pidf")" 2>/dev/null || true
+# the wait below must see the new PID, not the one just stopped
+rm -f "$pidf"
 "$VPLASMA" exec "$session" -- bash -c 'echo $$ > "$0"; exec "$@"' "$pidf" "$@" >"$log" 2>&1 &
 for _ in $(seq 50); do [[ -s $pidf ]] && break; sleep 0.1; done
 echo "pid $(cat "$pidf" 2>/dev/null) log $log"
