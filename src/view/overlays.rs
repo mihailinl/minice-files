@@ -279,6 +279,11 @@ fn copy_toast(app: &App, now: Instant) -> Option<Element<'_, Message>> {
 }
 
 fn dialog<'a>(app: &'a App, tile: Element<'a, Message>, title: String, body: String, extra: Option<Element<'a, Message>>, buttons: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    dialog_w(app, 380.0, tile, title, body, extra, buttons)
+}
+
+/// [`dialog`] of another width (long button captions).
+fn dialog_w<'a>(app: &'a App, width: f32, tile: Element<'a, Message>, title: String, body: String, extra: Option<Element<'a, Message>>, buttons: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     let t = &app.glass.tokens;
     let mut col = column![tile, semibold(title, 15.0, t.ink).wrapping(iced::widget::text::Wrapping::WordOrGlyph), label(body, 13.0, t.muted).wrapping(iced::widget::text::Wrapping::WordOrGlyph)].spacing(10).align_x(Alignment::Center);
     if let Some(e) = extra {
@@ -286,7 +291,7 @@ fn dialog<'a>(app: &'a App, tile: Element<'a, Message>, title: String, body: Str
     }
     col = col.push(Space::new().height(4)).push(row(buttons).spacing(6));
     let style = floating(t, 20.0);
-    let card = container(col).padding(20).width(380).style(move |_| style);
+    let card = container(col).padding(20).width(width).style(move |_| style);
     let dim = Color { a: 0.35, ..Color::BLACK };
     let r = app.glass.radius();
     opaque(container(card).center(Length::Fill).style(move |_| container::Style { background: bg(dim), border: border::rounded(r), ..Default::default() }))
@@ -328,6 +333,7 @@ fn delete<'a>(app: &'a App, n: usize, first: String) -> Element<'a, Message> {
 
 /// The question before running something (`crate::opener::Question`): the file's own tile (a warning for a program
 /// without its exec bit), the default answer last and in the accent, like the other dialogs. Enter takes it, Esc cancels.
+/// Its captions are long ("Make executable and run"): a wider card, each button as wide as its caption needs.
 fn launch<'a>(app: &'a App, q: &'a crate::opener::Question) -> Element<'a, Message> {
     use crate::opener::{Ask, Reply};
     let t = &app.glass.tokens;
@@ -342,9 +348,12 @@ fn launch<'a>(app: &'a App, q: &'a crate::opener::Question) -> Element<'a, Messa
         .buttons()
         .iter()
         .enumerate()
-        .map(|(i, &(l, r))| if i == last && r != Reply::Cancel { pill(l.into(), Message::LaunchReply(r), t.accent, t.on_accent, true, true, t) } else { pill(l.into(), Message::LaunchReply(r), t.field, t.ink, false, true, t) })
+        .map(|(i, &(l, r))| {
+            let b = if i == last && r != Reply::Cancel { pill(l.into(), Message::LaunchReply(r), t.accent, t.on_accent, true, true, t) } else { pill(l.into(), Message::LaunchReply(r), t.field, t.ink, false, true, t) };
+            container(b).width(Length::FillPortion(l.chars().count() as u16 + 8)).into()
+        })
         .collect();
-    dialog(app, tile, q.title(), q.body(), None, buttons)
+    dialog_w(app, 420.0, tile, q.title(), q.body(), None, buttons)
 }
 
 /// A locked disk's passphrase: the field (dots, or the text while the eye is on), the error line after a wrong one,

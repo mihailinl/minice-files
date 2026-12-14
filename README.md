@@ -27,6 +27,10 @@ licensed.
   Replace / Keep both / Skip.
 - **Drag and drop** inside the window, from other apps, and out to other apps; copy and cut share files with
   Dolphin and Nautilus through the clipboard.
+- **Runs programs like Dolphin**: a double-click starts a native program (an AppImage too) at once, detached and in
+  its own folder; an executable script asks Run / Open, a program without its exec bit asks to make it executable, and
+  a `.desktop` launcher starts when it is trusted (executable, or in an applications folder) and asks otherwise. The
+  file chooser never runs anything.
 - **Search** filters the current folder as you type.
 - **"Show in folder"** for other apps: Files implements the freedesktop `org.freedesktop.FileManager1` D-Bus interface
   (`ShowFolders`, `ShowItems`, `ShowItemProperties`).
@@ -42,7 +46,7 @@ information panel, Ctrl+H hidden files, Ctrl+1 / Ctrl+2 grid / list, F5 reload; 
 
 - A Wayland session. Blur needs a compositor with `ext-background-effect-v1` or KWin; elsewhere the window is opaque.
   The window shadow needs KWin.
-- A recent stable Rust to build; at run time `xdg-open` (opening files), the XDG desktop portal (Open with), and `zip`
+- A recent stable Rust to build; at run time `xdg-open` (opening files), `gio` (launchers), the XDG desktop portal (Open with), and `zip`
   or `tar` (Compress).
 
 ## Build and install
@@ -128,7 +132,7 @@ selected, as does naming a file instead of a folder.
 | `ops/` | Copy, move, trash, delete, rename, new folder, duplicate, compress, undo; `jobs.rs` runs each on its own thread |
 | `thumbs.rs`, `kind.rs`, `places.rs` | Thumbnails (freedesktop cache), file kinds (extension, shared-mime-info, content), sidebar places and mounted disks |
 | `udisks/`, `volumes.rs`, `devices.rs` | Disks through UDisks2 (drives that are not mounted, locked LUKS containers, mount / unlock / lock / eject, live plug and unplug; a fake UDisks2 for tests), what Files does with them, a mounted disk's facts from sysfs |
-| `dnd.rs`, `opener.rs` | Wayland drag and drop and the file clipboard; opening files, Open with, a terminal |
+| `dnd.rs`, `opener.rs` | Wayland drag and drop and the file clipboard; opening files, running programs (`classify`), Open with, a terminal |
 | `script.rs` | Scripted runs for screenshots and measurements (`--script FILE`) |
 
 [minice-glass](../minice-glass) holds what the Minice apps share: reading the desktop's theme live, the colour

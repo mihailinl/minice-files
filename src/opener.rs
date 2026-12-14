@@ -169,7 +169,8 @@ pub enum Ask {
 pub enum Reply {
     /// run the script, make the program executable and run it, trust and launch the launcher
     Run,
-    /// open the script in its default app, the launcher as text
+    /// open the script or the launcher as text, in the default text editor: `xdg-open` would hand an executable
+    /// script to its "default app", which can be a terminal that offers to run it (kitty's open-actions do)
     Open,
     Cancel,
 }
@@ -230,10 +231,9 @@ impl Question {
         match (&self.ask, reply) {
             (_, Reply::Cancel) | (Ask::UnmarkedProgram, Reply::Open) => String::new(),
             (Ask::Script, Reply::Run) => run(p),
-            (Ask::Script, Reply::Open) => open(p),
             (Ask::UnmarkedProgram, Reply::Run) => make_executable(p).map(|()| run(p)).unwrap_or_else(|e| e),
             (Ask::Launcher { .. }, Reply::Run) => make_executable(p).map(|()| launch(p)).unwrap_or_else(|e| e),
-            (Ask::Launcher { .. }, Reply::Open) => open_as_text(p),
+            (Ask::Script | Ask::Launcher { .. }, Reply::Open) => open_as_text(p),
         }
     }
 }
@@ -312,7 +312,8 @@ pub fn launch(path: &Path) -> String {
     }
 }
 
-/// A launcher's text in the default text editor (`xdg-open` would launch it); without one, the desktop's chooser.
+/// A script's or a launcher's text in the default text editor (`xdg-open` could run either); without one, the
+/// desktop's chooser.
 fn open_as_text(path: &Path) -> String {
     let editor = Command::new("xdg-mime").args(["query", "default", "text/plain"]).stderr(Stdio::null()).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     let editor = editor.filter(|id| id.ends_with(".desktop") && !id.contains('/')).and_then(|id| app_dirs().into_iter().map(|d| d.join(&id)).find(|p| p.is_file()));

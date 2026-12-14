@@ -196,6 +196,21 @@ image,geometry`), iced_wgpu 4 (`cd vendor/iced_wgpu && cargo test --lib`), winit
 3. Not designed (§6), left as is: light palette (Pearl works, untuned), small windows (info panel hides < 940 px,
    min 720×420), Properties = opens the info panel.
 
+## Running programs (2026-12-14, owner: KIO refused `~/Games/Astra-preview/Astra.x86_64`)
+- `opener::classify` (first bytes + mode; `.desktop` by name): ELF program + exec bit -> runs at once; #! + exec ->
+  Run / Open / Cancel; ELF program without exec -> "Make executable and run" (u+x); `.desktop` -> `gio launch` when
+  executable or under an XDG applications dir, else "Trust and launch" (u+x) / "Open as text"; else `xdg-open`.
+  Libraries, `.o`, core dumps and scripts without exec go to `xdg-open`. "Open" opens the text in the text/plain
+  default (Kate) through `gio launch`: xdg-open gave the script to kitty, which offered to run it.
+- Start: `spawn_detached` = setsid + execv in pre_exec (ENOENT/ENOEXEC/a missing interpreter come back as a toast;
+  glibc's execvp would quietly retry through /bin/sh), cwd = the target's folder, stdio null, a systemd user scope
+  `app-org.minice.Files-<name>-<pid>.scope` (Files started by D-Bus activation lives in a service unit whose stop
+  kills its cgroup), a `reap` thread. ETXTBSY (a fork elsewhere holding a fresh file) is retried.
+- The chooser never opens or runs a file (`open_idx`; Alt+Down used to reach xdg-open there).
+- Checked in vplasma `files-launch` (fixture `~/buildfs/tmp/launch-fixture`): an exec ELF ran without a question and
+  outlived Files (own session, reparented to systemd); each answer ran / chmodded / launched; script commands
+  `open NAME`, `launch-reply run|open|cancel`. Dialogs: `docs/screenshots/launch-dialogs.png`.
+
 ## Differs from the design (on purpose)
 - List columns 46/15/20/19 % (what the mockup's browser table renders, not its 50/14/22/14).
 - Menu/panel/toast motion: fade + small offset (iced has no transforms, no 96 % scale).
