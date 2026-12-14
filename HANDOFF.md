@@ -218,7 +218,8 @@ image,geometry`), iced_wgpu 4 (`cd vendor/iced_wgpu && cargo test --lib`), winit
   ring and hint ("Not found", "Not a folder", "No access", "Not a local path", "Type a path") and the field stays.
   Accepts `~`, relative to the shown folder, `..`, `file://` (percent-decoded), a trailing `/` (must be a folder),
   quotes and blanks around a pasted path; no `$VARS`. Tab completes folder names (as typed, else any case).
-  Escape or a click outside: the crumbs, nowhere gone (iced has no blur message: a left press asks `is_focused`).
+  Escape, a click outside or a context menu: the crumbs, nowhere gone (iced has no blur message: a left press asks
+  `is_focused`).
   While open the view gets no keys (`location::key_while_editing`); in the chooser Enter is the field's, not Open,
   and Escape closes the field, not the dialog. Resolving and listing run on an io thread (a dead mount cannot hang).
   Checked with real input in vplasma `files-loc` (vinput: click, Ctrl+A, Delete, Backspace, Down, F2, letters,

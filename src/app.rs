@@ -820,6 +820,10 @@ impl App {
             }
         }
         let t = self.update_inner(msg);
+        // a right click elsewhere keeps iced's focus in the location field, but a menu means the user moved on
+        if self.context.is_some() && self.location.is_some() {
+            self.location = None;
+        }
         self.chooser_after();
         // whatever changed the selection (clicks, keys, scripts, a finished job), the panel follows it
         self.refresh_info();
