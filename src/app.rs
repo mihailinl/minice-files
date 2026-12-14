@@ -76,6 +76,10 @@ pub enum Message {
     Answer(Choice),
     ApplyAll(bool),
     ConfirmDelete(bool),
+    /// a double-clicked file was opened or run, or needs a question first (`crate::opener::activate`)
+    Opened(crate::opener::Outcome),
+    /// the answer to the run question
+    LaunchReply(crate::opener::Reply),
     CancelJob(u64),
     PauseJob(u64),
     RenameInput(String),
@@ -256,6 +260,8 @@ pub struct App {
     pub conflicts: VecDeque<PendingConflict>,
     pub apply_all: bool,
     pub confirm_delete: Option<Vec<PathBuf>>,
+    /// the question before running a script, an unmarked program or an untrusted launcher
+    pub launch_ask: Option<crate::opener::Question>,
     pub undo: Option<Undo>,
     clipboard: Option<(Vec<PathBuf>, bool)>,
     pub cut_idx: Option<HashSet<u32>>,
@@ -381,6 +387,7 @@ impl App {
             conflicts: VecDeque::new(),
             apply_all: false,
             confirm_delete: None,
+            launch_ask: None,
             undo: None,
             clipboard: None,
             cut_idx: None,
@@ -705,8 +712,9 @@ impl App {
         let p = self.listing.path_of(idx);
         if e.is_dir() {
             self.open_dir(p, true);
-        } else {
-            spawn_io(&self.tx, move || crate::opener::open(&p), Message::Toast);
+        } else if self.chooser.is_none() {
+            // the file chooser only picks files: it never opens or runs one
+            spawn_io(&self.tx, move || crate::opener::activate(&p), Message::Opened);
         }
     }
 
@@ -1024,6 +1032,15 @@ impl App {
                 if let Some(paths) = self.confirm_delete.take() {
                     if yes {
                         self.start_job(JobKind::Delete(paths));
+                    }
+                }
+            }
+            Message::Opened(crate::opener::Outcome::Done(toast)) => self.toast(toast),
+            Message::Opened(crate::opener::Outcome::Ask(q)) => self.launch_ask = Some(q),
+            Message::LaunchReply(reply) => {
+                if let Some(q) = self.launch_ask.take() {
+                    if reply != crate::opener::Reply::Cancel {
+                        spawn_io(&self.tx, move || q.answer(reply), Message::Toast);
                     }
                 }
             }

@@ -326,6 +326,27 @@ fn delete<'a>(app: &'a App, n: usize, first: String) -> Element<'a, Message> {
     dialog(app, tile, title, "It will be gone for good: this cannot be undone.".into(), None, buttons)
 }
 
+/// The question before running something (`crate::opener::Question`): the file's own tile (a warning for a program
+/// without its exec bit), the default answer last and in the accent, like the other dialogs. Enter takes it, Esc cancels.
+fn launch<'a>(app: &'a App, q: &'a crate::opener::Question) -> Element<'a, Message> {
+    use crate::opener::{Ask, Reply};
+    let t = &app.glass.tokens;
+    let name = q.name();
+    let (hue, g) = match q.ask {
+        Ask::UnmarkedProgram => ("honey", glyph::WARNING),
+        _ => tiles::tile(crate::kind::from_name(&name).unwrap_or(crate::kind::Kind::Code), &name, false, tiles::Special::None),
+    };
+    let tile = titlebar::tile(t, hue, g, 52.0, 15.0, 24.0, true).into();
+    let last = q.buttons().len() - 1;
+    let buttons = q
+        .buttons()
+        .iter()
+        .enumerate()
+        .map(|(i, &(l, r))| if i == last && r != Reply::Cancel { pill(l.into(), Message::LaunchReply(r), t.accent, t.on_accent, true, true, t) } else { pill(l.into(), Message::LaunchReply(r), t.field, t.ink, false, true, t) })
+        .collect();
+    dialog(app, tile, q.title(), q.body(), None, buttons)
+}
+
 /// A locked disk's passphrase: the field (dots, or the text while the eye is on), the error line after a wrong one,
 /// Cancel and Unlock. Enter unlocks, Esc cancels.
 fn unlock<'a>(app: &'a App, d: &'a crate::app::UnlockDialog) -> Element<'a, Message> {
@@ -430,6 +451,8 @@ pub fn view(app: &App, now: Instant) -> Vec<Element<'_, Message>> {
         v.push(conflict(app, &c.conflict));
     } else if let Some(p) = &app.confirm_delete {
         v.push(delete(app, p.len(), p.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    } else if let Some(q) = &app.launch_ask {
+        v.push(launch(app, q));
     }
     v
 }

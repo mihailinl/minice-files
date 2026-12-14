@@ -53,7 +53,7 @@ impl App {
             }
             return Task::none();
         }
-        if self.props.is_some() && self.conflicts.is_empty() && self.confirm_delete.is_none() {
+        if self.props.is_some() && self.conflicts.is_empty() && self.confirm_delete.is_none() && self.launch_ask.is_none() {
             if let Key::Named(Named::Escape | Named::Enter) = key {
                 return self.update(Message::CloseProps);
             }
@@ -63,6 +63,13 @@ impl App {
             match key {
                 Key::Named(Named::Escape) => return self.update(Message::ConfirmDelete(false)),
                 Key::Named(Named::Enter) => return self.update(Message::ConfirmDelete(true)),
+                _ => return Task::none(),
+            }
+        }
+        if let Some(q) = &self.launch_ask {
+            match key {
+                Key::Named(Named::Escape) => return self.update(Message::LaunchReply(crate::opener::Reply::Cancel)),
+                Key::Named(Named::Enter) => return self.update(Message::LaunchReply(q.default_reply())),
                 _ => return Task::none(),
             }
         }

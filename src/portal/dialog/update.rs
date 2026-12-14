@@ -211,6 +211,7 @@ impl App {
             Message::Win(minice_glass::WinAction::Close) => Some(self.chooser_finish(ChooserResult::Cancelled)),
             Message::Win(_) | Message::ToggleMaximize | Message::WindowMenu => none,
             Message::Tab(_) | Message::CloseTab(_) | Message::NewTab | Message::ToggleInfo | Message::Menu(_) | Message::PlaceMenu(..) | Message::TabMenu(..) => none,
+            Message::Opened(_) | Message::LaunchReply(_) => none,
             Message::Dnd(_) | Message::StartJob(_) | Message::Reveal(_) | Message::Pasted(_) | Message::PastedUris(_) | Message::EmptyTrashAsk(_) | Message::Props(..) | Message::DropDecided(..) => none,
             Message::Created(Ok(p)) => {
                 if let Some(ui) = self.chooser.as_mut() {

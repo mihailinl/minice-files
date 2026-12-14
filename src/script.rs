@@ -2,7 +2,8 @@
 //! `select NAME...`, `context X Y`, `info`, `tab`, `zoom Z`, `search TEXT`, `rename`, `copyjob DST SRC...`,
 //! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, `context-bg X Y`,
 //! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, `place-click NAME`, `pass TEXT`,
-//! `pass-show [off]`, `pass-submit`, `chooser-name TEXT`, `chooser-accept`, ...
+//! `pass-show [off]`, `pass-submit`, `chooser-name TEXT`, `chooser-accept`, `open NAME` (a double-click),
+//! `launch-reply run|open|cancel`, ...
 use crate::app::{spawn_io, App, ContextMenu, Drag, MenuTarget, Message};
 use crate::ops::jobs::JobKind;
 use crate::ops::Choice;
@@ -42,6 +43,22 @@ impl App {
                         self.reveal_idx(i);
                     }
                 }
+            }
+            "open" => {
+                // open NAME: a double-click on it (a folder opens, a file opens or runs, or asks first)
+                if let Some(i) = self.listing.index_of_name(&arg.join(" ")) {
+                    self.open_idx(i);
+                }
+                return next(400);
+            }
+            "launch-reply" => {
+                use crate::opener::Reply;
+                let r = match arg.first().copied() {
+                    Some("run") => Reply::Run,
+                    Some("open") => Reply::Open,
+                    _ => Reply::Cancel,
+                };
+                return Task::batch([self.update(Message::LaunchReply(r)), next(300)]);
             }
             "selectn" => {
                 let n: usize = arg.first().and_then(|a| a.parse().ok()).unwrap_or(1);
