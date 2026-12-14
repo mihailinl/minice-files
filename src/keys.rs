@@ -48,8 +48,7 @@ impl App {
             }
             return Task::none();
         }
-        if let Some(c) = self.conflicts.front() {
-            let _ = c;
+        if !self.conflicts.is_empty() {
             if let Key::Named(Named::Escape) = key {
                 return self.update(Message::Answer(Choice::Cancel));
             }
