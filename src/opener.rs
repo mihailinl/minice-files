@@ -400,7 +400,7 @@ pub fn spawn_detached(program: &Path, args: &[&OsStr], dir: &Path, name: &str) -
     }
     let child = spawn_retrying(&mut cmd)?;
     if !cfg!(test) {
-        own_scope(child.id(), name);
+        let _ = own_scope(child.id(), name);
     }
     Ok(child)
 }
@@ -436,12 +436,13 @@ fn scope_name(name: &str, pid: u32) -> String {
 
 /// Moves `pid` into a transient scope of the user's systemd (what KIO does), so it outlives Files' own unit. Best
 /// effort: without systemd the program just stays where it is.
-fn own_scope(pid: u32, name: &str) {
+fn own_scope(pid: u32, name: &str) -> zbus::Result<()> {
     use zbus::zvariant::Value;
-    let Ok(bus) = zbus::blocking::Connection::session() else { return };
+    let bus = zbus::blocking::Connection::session()?;
     let props: Vec<(&str, Value)> = vec![("PIDs", Value::from(vec![pid])), ("CollectMode", Value::from("inactive-or-failed")), ("Description", Value::from(format!("{name} (started from Files)")))];
     let aux: Vec<(&str, Vec<(&str, Value)>)> = Vec::new();
-    let _ = bus.call_method(Some("org.freedesktop.systemd1"), "/org/freedesktop/systemd1", Some("org.freedesktop.systemd1.Manager"), "StartTransientUnit", &(scope_name(name, pid), "fail", props, aux));
+    bus.call_method(Some("org.freedesktop.systemd1"), "/org/freedesktop/systemd1", Some("org.freedesktop.systemd1.Manager"), "StartTransientUnit", &(scope_name(name, pid), "fail", props, aux))?;
+    Ok(())
 }
 
 fn file_name(path: &Path) -> String {
@@ -689,6 +690,26 @@ mod tests {
         std::fs::set_permissions(&alien, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(run(&alien), "Could not run \u{201C}alien\u{201D}: it is not a program for this computer", "ENOEXEC, not a quiet /bin/sh retry");
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// On the real user systemd (run by hand: `cargo test scope_on_the_user_bus -- --ignored`): a started program
+    /// lands in its own transient scope. Harmless: a 3 s `sleep`, its scope collected when it ends.
+    #[test]
+    #[ignore = "talks to the user's systemd on the session bus"]
+    fn scope_on_the_user_bus() {
+        let child = Command::new("sleep").arg("3").spawn().unwrap();
+        let pid = child.id();
+        own_scope(pid, "scope test").unwrap();
+        // the move is systemd's job, done just after the call returns
+        let want = format!("/{}", scope_name("scope test", pid));
+        let read = || std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
+        let moved = (0..100).any(|_| read().trim_end().ends_with(&want) || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            false
+        });
+        let cgroup = read();
+        reap(child);
+        assert!(moved, "{cgroup}");
     }
 
     #[test]
