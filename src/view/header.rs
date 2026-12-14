@@ -3,11 +3,12 @@
 //! the information panel toggle.
 use super::style::{bg, capsule, icon_button, medium, round};
 use crate::app::{App, Message, SEARCH_ID};
+use crate::location::{LocMsg, LOCATION_ID};
 use crate::ops::trash::home_dir;
 use crate::ui::file_view::Mode;
 use crate::ui::{SIDEBAR_W, TABS_H};
-use iced::widget::{button, container, row, text_input, Row, Space};
-use iced::{border, Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Theme};
+use iced::widget::{button, container, mouse_area, row, stack, text_input, Row, Space};
+use iced::{border, mouse, Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Theme};
 use minice_glass::{glyph, titlebar, Tokens};
 use std::path::{Path, PathBuf};
 
@@ -69,8 +70,12 @@ impl Bar {
     pub const CHOOSER: Bar = Bar { h: 32.0, text: 13.0, crumb_h: 24.0, search_w: 190.0, seg: (30.0, 28.0), seg_pad: 2.0 };
 }
 
-/// The location capsule: the place glyph and the crumbs that fit `room` px.
+/// The location capsule: the place glyph and the crumbs that fit `room` px; a click beside the crumbs (or on the
+/// current folder's) turns it into a text field (`crate::location`).
 pub fn location(app: &App, bar: Bar, room: f32) -> Element<'_, Message> {
+    if let Some(edit) = &app.location {
+        return location_field(app, edit, bar);
+    }
     let t = &app.glass.tokens;
     let home = home_dir();
     let all = crumbs(&app.listing.dir, &home, &app.trash.home.join("files"));
@@ -89,7 +94,44 @@ pub fn location(app: &App, bar: Bar, room: f32) -> Element<'_, Message> {
         }
     }
     let pad_l = if bar.h < 34.0 { 10.0 } else { 12.0 };
-    capsule(container(loc).padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: pad_l }).center_y(bar.h).clip(true), bar.h, t.field).width(Length::Fill).into()
+    let capsule = capsule(container(loc).padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: pad_l }).center_y(bar.h).clip(true), bar.h, t.field).width(Length::Fill);
+    // the crumbs' buttons take their own clicks first
+    mouse_area(capsule).on_press(Message::Location(LocMsg::Open)).interaction(mouse::Interaction::Text).into()
+}
+
+/// The capsule as a field: the same size and glyph, the path as text, a red ring and hint after an Enter that led
+/// nowhere. The field fills the capsule (a click on the glyph stays in it); the glyph and hint lie over it.
+fn location_field<'a>(app: &'a App, edit: &'a crate::location::Edit, bar: Bar) -> Element<'a, Message> {
+    let t = &app.glass.tokens;
+    let (ink, muted, accent, field, danger) = (t.ink, t.muted, t.accent, t.field, t.danger_text);
+    let pad_l = if bar.h < 34.0 { 10.0 } else { 12.0 };
+    let hint = edit.error.map(|p| p.hint());
+    let hint_w = hint.map_or(0.0, |h| h.chars().count() as f32 * (bar.text - 1.0) * 0.56 + 14.0);
+    let input = text_input("Type a path", &edit.text)
+        .id(LOCATION_ID)
+        .on_input(|s| Message::Location(LocMsg::Input(s)))
+        .on_submit(Message::Location(LocMsg::Submit))
+        .size(bar.text.max(13.0))
+        .padding(Padding { top: 0.0, right: 12.0 + hint_w, bottom: 0.0, left: pad_l + 16.0 + 8.0 })
+        .width(Length::Fill)
+        .style(move |_: &Theme, _| text_input::Style {
+            background: Background::Color(Color::TRANSPARENT),
+            border: Border::default(),
+            icon: muted,
+            placeholder: Color { a: muted.a * 0.8, ..muted },
+            value: ink,
+            selection: Color { a: 0.45, ..accent },
+        });
+    let mut over = Row::new().align_y(Alignment::Center).push(Space::new().width(pad_l)).push(glyph::icon(app.location_glyph(), 16.0, 1.6, muted)).push(Space::new().width(Length::Fill));
+    if let Some(h) = hint {
+        over = over.push(medium(h, bar.text - 1.0, danger)).push(Space::new().width(12));
+    }
+    let ring = if hint.is_some() { danger } else { accent };
+    container(stack![container(input).center_y(bar.h), container(over).center_y(bar.h)])
+        .width(Length::Fill)
+        .height(bar.h)
+        .style(move |_| container::Style { background: bg(field), border: Border { radius: (bar.h / 2.0).into(), width: 1.0, color: ring }, ..Default::default() })
+        .into()
 }
 
 /// Search: "Search <folder>", an accent ring while it has text.

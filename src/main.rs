@@ -7,6 +7,7 @@ mod info;
 mod keys;
 mod kind;
 mod lister;
+mod location;
 mod menus;
 mod model;
 mod opener;

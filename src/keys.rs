@@ -1,6 +1,8 @@
 //! The keyboard: arrows move the cursor (Shift extends), Enter opens, F2 renames, Delete trashes (Shift: deletes
-//! for good after asking), Ctrl+C / X / V / Z / A / D / F / T / W / I, Alt+arrows navigate, typing selects by name.
+//! for good after asking), Ctrl+C / X / V / Z / A / D / F / T / W / I, Alt+arrows navigate, typing selects by name,
+//! Ctrl+L / F6 edit the location as text (`crate::location`; while that field is open the view gets no keys).
 use crate::app::{App, MenuAction, Message};
+use crate::location::LocMsg;
 use crate::ops::jobs::JobKind;
 use crate::ops::Choice;
 use crate::ui::file_view::Mode;
@@ -79,6 +81,13 @@ impl App {
             }
             return Task::none();
         }
+        if self.location.is_some() {
+            // the location field has the keyboard: what it leaves alone (arrows, F-keys, Tab) is not the view's either
+            return match crate::location::key_while_editing(&key, mods) {
+                Some(m) => self.on_location(m),
+                None => Task::none(),
+            };
+        }
         let cols = self.geom.get().cols.max(1) as isize;
         let grid = self.mode == Mode::Grid;
         match key.as_ref() {
@@ -119,6 +128,7 @@ impl App {
             Key::Named(Named::Backspace) => return self.update(Message::Back),
             Key::Named(Named::F2) => return self.menu_action(MenuAction::Rename),
             Key::Named(Named::F5) => self.reload(),
+            Key::Named(Named::F6) => return self.on_location(LocMsg::Open),
             Key::Named(Named::Delete) => return self.menu_action(if mods.shift() { MenuAction::DeletePermanently } else { MenuAction::Trash }),
             Key::Named(Named::Escape) => {
                 if self.context.is_some() {
@@ -140,6 +150,7 @@ impl App {
                 }
                 "n" if mods.shift() => return self.menu_action(MenuAction::NewFolder),
                 "f" => return iced::widget::operation::focus(crate::app::SEARCH_ID),
+                "l" => return self.on_location(LocMsg::Open),
                 "t" => return self.update(Message::NewTab),
                 "w" => return self.update(Message::CloseTab(self.tabs.active)),
                 "i" => return self.update(Message::ToggleInfo),

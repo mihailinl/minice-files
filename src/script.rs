@@ -3,8 +3,9 @@
 //! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, `context-bg X Y`,
 //! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, `place-click NAME`, `pass TEXT`,
 //! `pass-show [off]`, `pass-submit`, `chooser-name TEXT`, `chooser-accept`, `open NAME` (a double-click),
-//! `launch-reply run|open|cancel`, ...
+//! `launch-reply run|open|cancel`, `location`, `location-text TEXT`, `location-enter`, ...
 use crate::app::{spawn_io, App, ContextMenu, Drag, MenuTarget, Message};
+use crate::location::LocMsg;
 use crate::ops::jobs::JobKind;
 use crate::ops::Choice;
 use crate::ui::file_view::Mode;
@@ -186,6 +187,10 @@ impl App {
                 let t = self.on_key(key, mods, None);
                 return Task::batch([t, next(200)]);
             }
+            // the location bar's field: open it (Ctrl+L), type into it, press Enter (`crate::location`)
+            "location" => return Task::batch([self.update(Message::Location(LocMsg::Open)), next(200)]),
+            "location-text" => return Task::batch([self.update(Message::Location(LocMsg::Input(arg.join(" ")))), next(100)]),
+            "location-enter" => return Task::batch([self.update(Message::Location(LocMsg::Submit)), next(400)]),
             "quit" => return iced::exit(),
             // the file chooser: type into the name field, press the accept button
             "chooser-name" => return Task::batch([self.update(Message::Chooser(crate::portal::dialog::update::Msg::Name(arg.join(" ")))), next(100)]),

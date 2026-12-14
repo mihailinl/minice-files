@@ -211,6 +211,21 @@ image,geometry`), iced_wgpu 4 (`cd vendor/iced_wgpu && cargo test --lib`), winit
   outlived Files (own session, reparented to systemd); each answer ran / chmodded / launched; script commands
   `open NAME`, `launch-reply run|open|cancel`. Dialogs: `docs/screenshots/launch-dialogs.png`.
 
+## Location bar as text (2026-12-14, owner)
+- A click on the capsule beside the crumbs (or on the current folder's crumb), Ctrl+L or F6: the crumbs become a field
+  (`src/location.rs`, `header::location_field`) holding `~/…`, all selected; same size, glyph, an accent ring. Enter:
+  a folder opens; a file opens its folder with it selected (Save in the chooser also takes its name); otherwise a red
+  ring and hint ("Not found", "Not a folder", "No access", "Not a local path", "Type a path") and the field stays.
+  Accepts `~`, relative to the shown folder, `..`, `file://` (percent-decoded), a trailing `/` (must be a folder),
+  quotes and blanks around a pasted path; no `$VARS`. Tab completes folder names (as typed, else any case).
+  Escape or a click outside: the crumbs, nowhere gone (iced has no blur message: a left press asks `is_focused`).
+  While open the view gets no keys (`location::key_while_editing`); in the chooser Enter is the field's, not Open,
+  and Escape closes the field, not the dialog. Resolving and listing run on an io thread (a dead mount cannot hang).
+  Checked with real input in vplasma `files-loc` (vinput: click, Ctrl+A, Delete, Backspace, Down, F2, letters,
+  Ctrl+V of a path / a `file://` URI / a file, Tab, Esc, click outside; chooser Open and Save):
+  `docs/screenshots/location-bar.png` (idle | edit | error), `chooser-location.png`. Script: `location`,
+  `location-text TEXT`, `location-enter`.
+
 ## Differs from the design (on purpose)
 - List columns 46/15/20/19 % (what the mockup's browser table renders, not its 50/14/22/14).
 - Menu/panel/toast motion: fade + small offset (iced has no transforms, no 96 % scale).

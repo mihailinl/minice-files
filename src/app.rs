@@ -64,6 +64,8 @@ pub enum Message {
     SetMode(Mode),
     SortBy(SortKey),
     Search(String),
+    /// the location bar's text mode (`crate::location`)
+    Location(crate::location::LocMsg),
     ToggleInfo,
     Zoom(f32),
     Key(keyboard::Key, Modifiers, Option<String>),
@@ -236,6 +238,8 @@ pub struct App {
     pub sort: Sort,
     pub show_hidden: bool,
     pub search: String,
+    /// the location bar's field, while it is open instead of the crumbs (`crate::location`)
+    pub location: Option<crate::location::Edit>,
     pub places: Vec<Place>,
     /// the Devices rows: `mounted` with `volumes` merged in (`places::merge_devices`)
     pub devices: Vec<Place>,
@@ -392,6 +396,7 @@ impl App {
             clipboard: None,
             cut_idx: None,
             renaming: None,
+            location: None,
             context: None,
             props: None,
             props_gen: 0,
@@ -480,6 +485,7 @@ impl App {
         self.thumb_none.clear();
         self.specials.clear();
         self.renaming = None;
+        self.location = None;
         self.context = None;
         self.cut_idx = None;
         self.free_space = None;
@@ -608,6 +614,12 @@ impl App {
 
     pub(crate) fn reveal_idx(&mut self, idx: u32) {
         self.reveal = (self.reveal.0 + 1, self.listing.position(idx));
+    }
+
+    /// Select `name` in the shown folder: now, or as soon as the listing has it.
+    pub(crate) fn select_by_name(&mut self, name: String) -> Task<Message> {
+        self.pending_select = vec![(name, false)];
+        self.try_pending_select()
     }
 
     fn try_pending_select(&mut self) -> Task<Message> {
@@ -986,6 +998,7 @@ impl App {
                 self.search = s;
                 self.listing.set_filter(&self.search);
             }
+            Message::Location(m) => return self.on_location(m),
             Message::ToggleInfo => {
                 self.info_open = !self.info_open;
                 self.motion.info.set(if self.info_open { 1.0 } else { 0.0 }, Instant::now());
@@ -1573,6 +1586,20 @@ impl App {
         if self.animating(Instant::now()) {
             // the display's frames, only while something moves (a 60 a second timer judders on a 260 Hz screen)
             subs.push(minice_glass::frames().map(|_| Message::Anim));
+        }
+        if self.location.is_some() {
+            // a click outside the location field unfocuses it (iced has no blur message): ask, and close it then
+            subs.push(event::listen_with(|e, _s, _id| match e {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => Some(Message::Location(crate::location::LocMsg::Probe)),
+                _ => None,
+            }));
+            if self.chooser.is_none() {
+                // the field captures Escape; the file chooser's own Escape listener asks the field first
+                subs.push(event::listen_with(|e, _s, _id| match e {
+                    Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => Some(Message::Location(crate::location::LocMsg::Cancel)),
+                    _ => None,
+                }));
+            }
         }
         if self.chooser.is_some() {
             subs.push(self.chooser_subscription());

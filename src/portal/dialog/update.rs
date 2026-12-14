@@ -191,6 +191,8 @@ impl App {
                 ViewEvent::Context { .. } | ViewEvent::DragStart { .. } => none,
                 _ => None,
             },
+            // the location field has the keyboard: Files' own handling (Enter there is the field's, not Accept)
+            Message::Key(..) if self.location.is_some() => None,
             Message::Key(key, mods, _) => {
                 let ctrl = mods.control();
                 match key.as_ref() {
@@ -202,7 +204,7 @@ impl App {
                     Key::Character(c) if ctrl => match c.to_lowercase().as_str() {
                         "a" if v == Variant::OpenMany => None,
                         "n" if mods.shift() && v.can_create() => Some(self.chooser_msg(Msg::NewFolder)),
-                        "f" | "h" | "1" | "2" | "r" => None,
+                        "f" | "h" | "1" | "2" | "r" | "l" => None,
                         _ => none,
                     },
                     _ => None,
@@ -239,7 +241,9 @@ impl App {
             Msg::Accept => return self.chooser_accept(),
             Msg::Cancel => return self.chooser_finish(ChooserResult::Cancelled),
             Msg::Escape => {
-                if ui.replace.is_some() {
+                if self.location.is_some() {
+                    return self.on_location(crate::location::LocMsg::Cancel);
+                } else if ui.replace.is_some() {
                     ui.replace = None;
                 } else if self.renaming.is_some() {
                     self.renaming = None;
