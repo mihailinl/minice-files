@@ -5,6 +5,7 @@
 //!
 //! What the text means is decided by pure functions ([`parse`], [`resolve`], [`complete`]) that get the filesystem as
 //! a closure; the app asks the real one on an io thread (a dead network mount must not freeze the window).
+use crate::lang::tr;
 use crate::app::{spawn_io, App, Message};
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::widget::operation;
@@ -46,11 +47,11 @@ pub enum Problem {
 impl Problem {
     pub fn hint(self) -> &'static str {
         match self {
-            Problem::Empty => "Type a path",
-            Problem::NotLocal => "Not a local path",
-            Problem::Missing => "Not found",
-            Problem::NotAFolder => "Not a folder",
-            Problem::NoAccess => "No access",
+            Problem::Empty => tr("Type a path"),
+            Problem::NotLocal => tr("Not a local path"),
+            Problem::Missing => tr("Not found"),
+            Problem::NotAFolder => tr("Not a folder"),
+            Problem::NoAccess => tr("No access"),
         }
     }
 }

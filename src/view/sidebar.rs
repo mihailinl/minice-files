@@ -1,5 +1,6 @@
 //! The sidebar (218 wide): Places, Devices with a 3 px usage meter, Network, and the Trash pinned to the bottom. The
 //! active row has a white 11 % plate and an accent glyph. [`rows`] gives the same rows' positions for drop hit tests.
+use crate::lang::tr;
 use super::style::{bg, label};
 use crate::app::{App, Message};
 use crate::places::Place;
@@ -60,7 +61,7 @@ enum Under {
 
 fn under(p: &Place) -> Under {
     if let Some(v) = p.volume.as_ref().filter(|_| p.needs_mount()) {
-        let state = if v.state == crate::udisks::VolState::Locked { "Locked" } else { "Not mounted" };
+        let state = if v.state == crate::udisks::VolState::Locked { tr("Locked") } else { tr("Not mounted") };
         return Under::Caption(format!("{state} \u{b7} {}", crate::places::human_size(v.size)));
     }
     let (used, total) = p.space.map(|(free, total)| (total.saturating_sub(free), total)).unwrap_or((0, 0));
@@ -122,7 +123,7 @@ fn place_row<'a>(app: &'a App, p: &'a Place, h: f32, under: Option<Under>) -> El
 
 /// The chooser's Recent place, when the desktop keeps recent files (`crate::recent`).
 static RECENT: std::sync::LazyLock<Option<Place>> = std::sync::LazyLock::new(|| {
-    crate::recent::enabled().then(|| Place { name: "Recent".into(), path: crate::recent::dir(), icon: crate::places::PlaceIcon::Recent, space: None, volume: None })
+    crate::recent::enabled().then(|| Place { name: tr("Recent").into(), path: crate::recent::dir(), icon: crate::places::PlaceIcon::Recent, space: None, volume: None })
 });
 
 /// The file chooser's sidebar (§6, 184 wide, rows 34): Recent, Home, Desktop, Documents, Downloads, Pictures,
@@ -140,7 +141,7 @@ pub fn chooser_view(app: &App) -> Element<'_, Message> {
     }
     let devices: Vec<&Place> = app.devices.iter().filter(|p| !p.needs_mount() && !p.path.as_os_str().is_empty()).collect();
     if !devices.is_empty() {
-        col = col.push(container(label("Devices", 12.0, t.muted).font(minice_glass::fonts::MEDIUM)).padding(Padding { top: 12.0, right: 10.0, bottom: 6.0, left: 10.0 }));
+        col = col.push(container(label(tr("Devices"), 12.0, t.muted).font(minice_glass::fonts::MEDIUM)).padding(Padding { top: 12.0, right: 10.0, bottom: 6.0, left: 10.0 }));
         for p in devices {
             col = col.push(place_row(app, p, CHOOSER_ROW, None));
         }
@@ -151,18 +152,18 @@ pub fn chooser_view(app: &App) -> Element<'_, Message> {
 pub fn view(app: &App) -> Element<'_, Message> {
     let t = &app.glass.tokens;
     let mut col = Column::new().spacing(GAP).width(Length::Fill);
-    col = col.push(section("Places", true, t.muted));
+    col = col.push(section(tr("Places"), true, t.muted));
     for p in &app.places {
         col = col.push(place_row(app, p, ROW_H, None));
     }
     if !app.devices.is_empty() {
-        col = col.push(section("Devices", false, t.muted));
+        col = col.push(section(tr("Devices"), false, t.muted));
         for p in &app.devices {
             col = col.push(place_row(app, p, DEVICE_H, Some(under(p))));
         }
     }
     if !app.network.is_empty() {
-        col = col.push(section("Network", false, t.muted));
+        col = col.push(section(tr("Network"), false, t.muted));
         for p in &app.network {
             col = col.push(place_row(app, p, ROW_H, None));
         }

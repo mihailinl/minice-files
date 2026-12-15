@@ -1,4 +1,5 @@
 //! Names for "Keep both", duplicates and new folders, and rename validation.
+use crate::lang::{tr, trf};
 use std::path::{Path, PathBuf};
 
 /// Split "photo.tar.gz" into ("photo", ".tar.gz") and "notes.txt" into ("notes", ".txt"). Dot files and
@@ -50,13 +51,13 @@ pub fn keep_both_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
 /// "name copy.ext", then "name copy 2.ext", ...
 pub fn duplicate_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
     let (stem, ext) = split_ext(name, is_dir);
-    let first = dir.join(format!("{stem} copy{ext}"));
+    let first = dir.join(trf("{stem} copy{ext}", &[("stem", stem), ("ext", ext)]));
     if std::fs::symlink_metadata(&first).is_err() {
         return first;
     }
     let mut i = 2;
     loop {
-        let cand = dir.join(format!("{stem} copy {i}{ext}"));
+        let cand = dir.join(trf("{stem} copy {i}{ext}", &[("stem", stem), ("ext", ext), ("i", &i.to_string())]));
         if std::fs::symlink_metadata(&cand).is_err() {
             return cand;
         }
@@ -66,26 +67,27 @@ pub fn duplicate_name(dir: &Path, name: &str, is_dir: bool) -> PathBuf {
 
 /// "untitled folder", "untitled folder 2", ...
 pub fn new_folder_name(dir: &Path) -> PathBuf {
-    let first = dir.join("untitled folder");
+    let name = tr("untitled folder");
+    let first = dir.join(name);
     if std::fs::symlink_metadata(&first).is_err() {
         return first;
     }
-    keep_both_name(dir, "untitled folder", true)
+    keep_both_name(dir, name, true)
 }
 
 /// A name the user typed for rename / new folder: not empty, no '/', no NUL, not "." or "..".
 pub fn validate(name: &str) -> Result<(), &'static str> {
     if name.trim().is_empty() {
-        return Err("the name can't be empty");
+        return Err(tr("the name can't be empty"));
     }
     if name == "." || name == ".." {
-        return Err("that name is reserved");
+        return Err(tr("that name is reserved"));
     }
     if name.contains('/') || name.contains('\0') {
-        return Err("names can't contain \u{201C}/\u{201D}");
+        return Err(tr("names can't contain \u{201C}/\u{201D}"));
     }
     if name.len() > 255 {
-        return Err("the name is too long");
+        return Err(tr("the name is too long"));
     }
     Ok(())
 }

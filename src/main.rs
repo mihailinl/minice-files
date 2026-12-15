@@ -22,6 +22,7 @@ mod tabs;
 mod testbus;
 mod thumbnailers;
 mod thumbs;
+mod lang;
 mod udisks;
 mod ui;
 mod uri;
@@ -111,7 +112,7 @@ pub fn run(args: app::Args, size: Size, min_size: Size) -> iced::Result {
     let application = iced::application(move || app::App::boot(boot.borrow_mut().take().expect("boot once")), app::App::update, app::App::view)
         .title(|a: &app::App| match a.chooser_ui() {
             Some(c) => c.title(),
-            None => format!("{} \u{2014} Files", a.title()),
+            None => crate::lang::trf("{place} \u{2014} Files", &[("place", &a.title())]),
         })
         .subscription(app::App::subscription)
         .style(|a: &app::App, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: a.glass.tokens.ink })

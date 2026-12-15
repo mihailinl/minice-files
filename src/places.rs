@@ -1,6 +1,8 @@
 //! Sidebar places: home, the XDG user dirs and ~/Projects (Places), mounted volumes with free space (Devices) and
 //! network mounts (Network).
 //! Read on a worker thread (statvfs on a dead network mount can hang; the UI never waits for it).
+use crate::lang::{tr, trn};
+use minice_glass::i18n;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,14 +64,15 @@ pub fn parse_user_dirs(s: &str, home: &Path) -> Vec<(String, PathBuf)> {
 pub fn favorites(home: &Path, config: &Path) -> Vec<Place> {
     let parsed = std::fs::read_to_string(config.join("user-dirs.dirs")).map(|s| parse_user_dirs(&s, home)).unwrap_or_default();
     let get = |key: &str, default: &str| parsed.iter().find(|(k, _)| k == key).map(|(_, p)| p.clone()).unwrap_or_else(|| home.join(default));
-    let mut v = vec![Place { name: "Home".into(), path: home.to_path_buf(), icon: PlaceIcon::Home, space: None, volume: None }];
+    let mut v = vec![Place { name: tr("Home").into(), path: home.to_path_buf(), icon: PlaceIcon::Home, space: None, volume: None }];
     for (key, def, name, icon) in [
-        ("DESKTOP", "Desktop", "Desktop", PlaceIcon::Desktop),
-        ("DOCUMENTS", "Documents", "Documents", PlaceIcon::Documents),
-        ("DOWNLOAD", "Downloads", "Downloads", PlaceIcon::Downloads),
-        ("PICTURES", "Pictures", "Pictures", PlaceIcon::Pictures),
-        ("MUSIC", "Music", "Music", PlaceIcon::Music),
-        ("VIDEOS", "Videos", "Videos", PlaceIcon::Videos),
+        // (user-dirs key, the folder when the key is missing, the name shown)
+        ("DESKTOP", "Desktop", tr("Desktop"), PlaceIcon::Desktop),
+        ("DOCUMENTS", "Documents", tr("Documents"), PlaceIcon::Documents),
+        ("DOWNLOAD", "Downloads", tr("Downloads"), PlaceIcon::Downloads),
+        ("PICTURES", "Pictures", tr("Pictures"), PlaceIcon::Pictures),
+        ("MUSIC", "Music", tr("Music"), PlaceIcon::Music),
+        ("VIDEOS", "Videos", tr("Videos"), PlaceIcon::Videos),
     ] {
         let p = get(key, def);
         if p.is_dir() {
@@ -78,7 +81,7 @@ pub fn favorites(home: &Path, config: &Path) -> Vec<Place> {
     }
     let projects = home.join("Projects");
     if projects.is_dir() {
-        v.push(Place { name: "Projects".into(), path: projects, icon: PlaceIcon::Projects, space: None, volume: None });
+        v.push(Place { name: tr("Projects").into(), path: projects, icon: PlaceIcon::Projects, space: None, volume: None });
     }
     v
 }
@@ -167,7 +170,7 @@ pub fn parse_mounts(mountinfo: &str) -> Vec<Mount> {
         if !seen_src.insert((src.clone(), root.to_string())) && mp != "/" {
             continue;
         }
-        let name = if mp == "/" { "System".to_string() } else { Path::new(&mp).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mp.clone()) };
+        let name = if mp == "/" { tr("System").to_string() } else { Path::new(&mp).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mp.clone()) };
         if !v.iter().any(|m| m.path == Path::new(&mp)) {
             v.push(Mount { path: PathBuf::from(mp), name, fstype: fstype.to_string(), source: src });
         }
@@ -265,37 +268,57 @@ pub fn nearly_full(used: u64, total: u64) -> bool {
 }
 
 pub fn trash_place(trash_home: &Path) -> Place {
-    Place { name: "Trash".into(), path: trash_home.join("files"), icon: PlaceIcon::Trash, space: None, volume: None }
+    Place { name: tr("Trash").into(), path: trash_home.join("files"), icon: PlaceIcon::Trash, space: None, volume: None }
 }
 
-pub fn human_size(b: u64) -> String {
-    const U: [&str; 6] = ["bytes", "KB", "MB", "GB", "TB", "PB"];
-    if b < 1000 {
-        return if b == 1 { "1 byte".into() } else { format!("{b} bytes") };
-    }
+/// (value, power of 1000) for a size of 1000 bytes or more: 12_700_000 -> (12.7, 2).
+fn scaled(b: u64) -> (f64, usize) {
     let mut v = b as f64;
     let mut i = 0;
-    while v >= 1000.0 && i < U.len() - 1 {
+    while v >= 1000.0 && i < 5 {
         v /= 1000.0;
         i += 1;
     }
+    (v, i)
+}
+
+pub fn human_size(b: u64) -> String {
+    if b < 1000 {
+        return trn("{n} byte|{n} bytes", b);
+    }
+    let (v, i) = scaled(b);
     // the mockup's "12.7 MB", "3.1 GB", "152 KB": one decimal below 100, none when it is 0
     let s = if v < 100.0 { format!("{v:.1}") } else { format!("{v:.0}") };
-    format!("{} {}", s.strip_suffix(".0").unwrap_or(&s), U[i])
+    let s = s.strip_suffix(".0").unwrap_or(&s).to_string();
+    format!("{} {}", crate::lang::decimal(s), i18n::bytes_unit(crate::lang::lang(), i))
 }
 
 /// Free space in the status bar: whole units ("99 GB free").
 pub fn human_size_round(b: u64) -> String {
-    let s = human_size(b);
-    match s.split_once(' ') {
-        Some((n, u)) if n.contains('.') => format!("{:.0} {u}", n.parse::<f64>().unwrap_or(0.0)),
-        _ => s,
+    if b < 1000 {
+        return human_size(b);
     }
+    let (v, i) = scaled(b);
+    format!("{v:.0} {}", i18n::bytes_unit(crate::lang::lang(), i))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_in_russian() {
+        minice_glass::i18n::scoped(minice_glass::i18n::Lang::Ru, || {
+            assert_eq!(human_size(1), "1 байт");
+            assert_eq!(human_size(3), "3 байта");
+            assert_eq!(human_size(5), "5 байт");
+            assert_eq!(human_size(1500), "1,5 КБ");
+            assert_eq!(human_size(12_700_000), "12,7 МБ");
+            assert_eq!(human_size(3_100_000_000), "3,1 ГБ");
+            assert_eq!(human_size(25_000_000), "25 МБ");
+            assert_eq!(human_size_round(99_400_000_000), "99 ГБ");
+        });
+    }
 
     #[test]
     fn user_dirs() {

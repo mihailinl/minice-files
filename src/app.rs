@@ -1,5 +1,6 @@
 //! Application state and update. Every filesystem call goes to a worker (lister, watcher, job threads,
 //! thumbnail pool, small one-shot threads); results come back as messages through one channel.
+use crate::lang::{tr, trf};
 use crate::dnd::{Dnd, DndEvent, DropAction};
 use crate::info::Info;
 use crate::lister::{self, Current, ListEvent};
@@ -552,15 +553,15 @@ impl App {
     /// A folder's name for people: "Home", "Trash", "System" for `/`, "Recent" for the chooser's Recent place.
     pub fn dir_name(&self, d: &Path) -> String {
         if crate::recent::is_dir(d) {
-            return "Recent".into();
+            return tr("Recent").into();
         }
         if d == ops::trash::home_dir() {
-            return "Home".into();
+            return tr("Home").into();
         }
         if d == self.trash.home.join("files") {
-            return "Trash".into();
+            return tr("Trash").into();
         }
-        d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "System".into())
+        d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| tr("System").into())
     }
 
     pub fn title(&self) -> String {
@@ -1098,7 +1099,7 @@ impl App {
                 }
                 Err(e) => {
                     self.pending_select.clear();
-                    self.toast(format!("Couldn't rename: {e}"));
+                    self.toast(trf("Couldn't rename: {error}", &[("error", &e.to_string())]));
                 }
             },
             Message::Created(r) => match r {
@@ -1109,7 +1110,7 @@ impl App {
                     }
                     return self.try_pending_select();
                 }
-                Err(e) => self.toast(format!("Couldn't create the folder: {e}")),
+                Err(e) => self.toast(trf("Couldn't create the folder: {error}", &[("error", &e.to_string())])),
             },
             Message::Menu(a) => {
                 let target = self.context.take().map(|c| c.target);
@@ -1239,7 +1240,7 @@ impl App {
                 if gen == self.listing.gen {
                     self.listing.complete = true;
                     self.listing.error = Some(error.clone());
-                    self.toast(format!("Can't open this folder: {error}"));
+                    self.toast(trf("Can't open this folder: {error}", &[("error", &error.to_string())]));
                 }
             }
             ListEvent::Changes { gen, upserts, removed } => {

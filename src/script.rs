@@ -3,7 +3,7 @@
 //! `pause [off]`, `key K`, `shot NAME` (the window's own pixels), `wait MS`, `quit`, `context-bg X Y`,
 //! `place-menu NAME X Y`, `tab-menu I X Y`, `props`, `place-props NAME`, `place-click NAME`, `pass TEXT`,
 //! `pass-show [off]`, `pass-submit`, `chooser-name TEXT`, `chooser-accept`, `open NAME` (a double-click),
-//! `launch-reply run|open|cancel`, `location`, `location-text TEXT`, `location-enter`, ...
+//! `launch-reply run|open|cancel`, `key escape|down|right|end|pagedown|delete|shift-delete|CHAR`, `location`, `location-text TEXT`, `location-enter`, ...
 use crate::app::{spawn_io, App, ContextMenu, Drag, MenuTarget, Message};
 use crate::location::LocMsg;
 use crate::ops::jobs::JobKind;
@@ -182,6 +182,8 @@ impl App {
                     "right" => (Modifiers::empty(), Key::Named(Named::ArrowRight)),
                     "end" => (Modifiers::empty(), Key::Named(Named::End)),
                     "pagedown" => (Modifiers::empty(), Key::Named(Named::PageDown)),
+                    "delete" => (Modifiers::empty(), Key::Named(Named::Delete)),
+                    "shift-delete" => (Modifiers::SHIFT, Key::Named(Named::Delete)),
                     _ => (Modifiers::empty(), Key::Character(k.into())),
                 };
                 let t = self.on_key(key, mods, None);

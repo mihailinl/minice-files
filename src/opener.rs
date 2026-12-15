@@ -6,6 +6,7 @@
 //! The decision is [`classify`] (pure: first bytes and mode, not the name, except for `.desktop`); [`activate`]
 //! reads the file and acts or returns the [`Question`] to show. Programs start detached ([`spawn_detached`]): their
 //! own session, their own systemd scope, stdio closed, reaped by a thread, so closing Files never takes them down.
+use crate::lang::{tr, trf, trk};
 use std::ffi::{CString, OsStr};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -196,27 +197,27 @@ impl Question {
     pub fn title(&self) -> String {
         let name = self.name();
         match &self.ask {
-            Ask::Script => format!("Run \u{201C}{name}\u{201D}?"),
-            Ask::UnmarkedProgram => "This program isn\u{2019}t marked as executable".into(),
-            Ask::Launcher { .. } => format!("Launch \u{201C}{name}\u{201D}?"),
+            Ask::Script => trf("Run \u{201C}{name}\u{201D}?", &[("name", &name)]),
+            Ask::UnmarkedProgram => tr("This program isn\u{2019}t marked as executable").into(),
+            Ask::Launcher { .. } => trf("Launch \u{201C}{name}\u{201D}?", &[("name", &name)]),
         }
     }
 
     pub fn body(&self) -> String {
         match &self.ask {
-            Ask::Script => "It is an executable script. Run it as a program, or open it to read it.".into(),
-            Ask::UnmarkedProgram => format!("\u{201C}{}\u{201D} can run only once it is. Do that only if you trust where it came from.", self.name()),
-            Ask::Launcher { exec } if exec.is_empty() => "This launcher isn\u{2019}t marked as trusted. Launch it only if you trust where it came from.".into(),
-            Ask::Launcher { exec } => format!("This launcher isn\u{2019}t marked as trusted. It runs:\n{exec}"),
+            Ask::Script => tr("It is an executable script. Run it as a program, or open it to read it.").into(),
+            Ask::UnmarkedProgram => trf("\u{201C}{name}\u{201D} can run only once it is. Do that only if you trust where it came from.", &[("name", &self.name())]),
+            Ask::Launcher { exec } if exec.is_empty() => tr("This launcher isn\u{2019}t marked as trusted. Launch it only if you trust where it came from.").into(),
+            Ask::Launcher { exec } => trf("This launcher isn\u{2019}t marked as trusted. It runs:\n{exec}", &[("exec", exec)]),
         }
     }
 
     /// The buttons, left to right; the last one is the default (Enter), Esc is Cancel.
     pub fn buttons(&self) -> &'static [(&'static str, Reply)] {
         match self.ask {
-            Ask::Script => &[("Cancel", Reply::Cancel), ("Open", Reply::Open), ("Run", Reply::Run)],
-            Ask::UnmarkedProgram => &[("Cancel", Reply::Cancel), ("Make executable and run", Reply::Run)],
-            Ask::Launcher { .. } => &[("Cancel", Reply::Cancel), ("Open as text", Reply::Open), ("Trust and launch", Reply::Run)],
+            Ask::Script => &[(trk!("Cancel"), Reply::Cancel), (trk!("Open"), Reply::Open), (trk!("Run"), Reply::Run)],
+            Ask::UnmarkedProgram => &[(trk!("Cancel"), Reply::Cancel), (trk!("Make executable and run"), Reply::Run)],
+            Ask::Launcher { .. } => &[(trk!("Cancel"), Reply::Cancel), (trk!("Open as text"), Reply::Open), (trk!("Trust and launch"), Reply::Run)],
         }
     }
 
@@ -241,7 +242,7 @@ impl Question {
 /// `chmod u+x`, keeping the rest of the mode.
 fn make_executable(path: &Path) -> Result<(), String> {
     let set = std::fs::metadata(path).and_then(|m| std::fs::set_permissions(path, std::fs::Permissions::from_mode(m.permissions().mode() | 0o100)));
-    set.map_err(|e| format!("Could not make \u{201C}{}\u{201D} executable: {}", file_name(path), plain_error(&e)))
+    set.map_err(|e| trf("Could not make \u{201C}{name}\u{201D} executable: {error}", &[("name", &file_name(path)), ("error", &plain_error(&e))]))
 }
 
 /// A launcher's `Exec=` line (its `[Desktop Entry]` group), shortened for the question.
@@ -278,7 +279,7 @@ fn exec_line(text: &str) -> Option<String> {
 /// (empty: none).
 pub fn open(path: &Path) -> String {
     let ok = Command::new("xdg-open").arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
-    if ok { String::new() } else { "No app is set to open this kind of file".into() }
+    if ok { String::new() } else { tr("No app is set to open this kind of file").into() }
 }
 
 /// Runs the program or script at `path` itself, detached, in its own folder (the target's, for a link: a game finds
@@ -288,7 +289,7 @@ pub fn run(path: &Path) -> String {
     let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let header = read_header(&real);
     if let Some(missing) = missing_env_command(&header, find_on_path) {
-        return format!("Could not run \u{201C}{name}\u{201D}: {missing} is not installed");
+        return trf("Could not run \u{201C}{name}\u{201D}: {missing} is not installed", &[("name", &name), ("missing", &missing)]);
     }
     let dir = real.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("/"));
     match spawn_detached(&real, &[], dir, &name) {
@@ -308,7 +309,7 @@ pub fn launch(path: &Path) -> String {
     let name = file_name(path);
     match spawn_detached(&gio, &[OsStr::new("launch"), path.as_os_str()], dir, &name).and_then(|mut c| c.wait()) {
         Ok(s) if s.success() => String::new(),
-        _ => format!("Could not launch \u{201C}{name}\u{201D}"),
+        _ => trf("Could not launch \u{201C}{name}\u{201D}", &[("name", &name)]),
     }
 }
 
@@ -346,19 +347,22 @@ fn interpreter(header: &[u8]) -> Option<String> {
 /// The toast for a start that failed.
 fn run_error(name: &str, header: &[u8], e: &std::io::Error) -> String {
     let why = match (e.raw_os_error(), interpreter(header)) {
-        (Some(libc::ENOENT), Some(interp)) => format!("{interp} is not installed"),
-        (Some(libc::ENOENT), None) => "a part it needs to start is missing".into(),
-        (Some(libc::ENOEXEC), _) => "it is not a program for this computer".into(),
-        (Some(libc::EACCES), _) => "permission denied".into(),
+        (Some(libc::ENOENT), Some(interp)) => trf("{interp} is not installed", &[("interp", &interp)]),
+        (Some(libc::ENOENT), None) => tr("a part it needs to start is missing").into(),
+        (Some(libc::ENOEXEC), _) => tr("it is not a program for this computer").into(),
+        (Some(libc::EACCES), _) => tr("permission denied").into(),
         _ => plain_error(e),
     };
-    format!("Could not run \u{201C}{name}\u{201D}: {why}")
+    trf("Could not run \u{201C}{name}\u{201D}: {why}", &[("name", name), ("why", &why)])
 }
 
-/// An io error without Rust's " (os error N)".
+/// An io error: the system's text in English (without " (os error N)"), words in Russian (`lang::io_error`).
 fn plain_error(e: &std::io::Error) -> String {
-    let s = e.to_string();
-    s.split(" (os error").next().unwrap_or(&s).to_string()
+    if crate::lang::is_ru() {
+        crate::lang::io_error(e)
+    } else {
+        crate::lang::system_text(e)
+    }
 }
 
 /// argv for `execv`: raw pointers into CStrings moved along with them (their heap buffers stay put), so the child
@@ -456,16 +460,16 @@ pub fn open_with(path: &Path) -> String {
     use std::collections::HashMap;
     use std::os::fd::AsFd;
     use zbus::zvariant::{Fd, Value};
-    let Ok(file) = std::fs::File::open(path) else { return format!("Could not open {}", file_name(path)) };
-    let Ok(bus) = zbus::blocking::Connection::session() else { return "No desktop portal to choose an app".into() };
+    let Ok(file) = std::fs::File::open(path) else { return trf("Could not open {name}", &[("name", &file_name(path))]) };
+    let Ok(bus) = zbus::blocking::Connection::session() else { return tr("No desktop portal to choose an app").into() };
     let Ok(proxy) = zbus::blocking::Proxy::new(&bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI") else {
-        return "No desktop portal to choose an app".into();
+        return tr("No desktop portal to choose an app").into();
     };
     let mut opts: HashMap<&str, Value> = HashMap::new();
     opts.insert("ask", Value::from(true));
     match proxy.call::<_, _, zbus::zvariant::OwnedObjectPath>("OpenFile", &("", Fd::from(file.as_fd()), opts)) {
         Ok(_) => String::new(),
-        Err(_) => "No desktop portal to choose an app".into(),
+        Err(_) => tr("No desktop portal to choose an app").into(),
     }
 }
 
@@ -482,9 +486,9 @@ pub fn open_terminal(dir: &Path) -> String {
     match terminal_command(env.as_deref(), find_on_path) {
         Some(exe) => match Command::new(exe).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             Ok(_) => String::new(),
-            Err(_) => "Could not start a terminal".into(),
+            Err(_) => tr("Could not start a terminal").into(),
         },
-        None => "No terminal app found".into(),
+        None => tr("No terminal app found").into(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! The Properties window (not designed in the handoff; drawn in its language): a floating card over the dimmed
 //! window with the item's tile, name and kind, a disk's usage bar, the facts as label / value rows (paths and ids in
 //! JetBrains Mono), and Close. Esc or a click outside closes it.
+use crate::lang::tr;
 use super::style::{bg, floating, label, pill, semibold};
 use crate::app::{App, Message};
 use crate::kind::Kind;
@@ -37,7 +38,7 @@ pub fn view<'a>(app: &'a App, p: &'a Props) -> Element<'a, Message> {
         facts = facts.push(row![label(f.label, 13.0, t.muted).width(LABEL_W), value].spacing(12).align_y(Alignment::Start));
     }
     col = col.push(facts);
-    col = col.push(row![Space::new().width(Length::Fill), container(pill("Close".into(), Message::CloseProps, t.field, t.ink, false, true, t)).width(110)]);
+    col = col.push(row![Space::new().width(Length::Fill), container(pill(tr("Close").into(), Message::CloseProps, t.field, t.ink, false, true, t)).width(110)]);
     let style = floating(t, 22.0);
     let card = opaque(container(col).padding(22).width(CARD_W).style(move |_| style));
     let dim = Color { a: 0.35, ..Color::BLACK };

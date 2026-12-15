@@ -227,6 +227,23 @@ image,geometry`), iced_wgpu 4 (`cd vendor/iced_wgpu && cargo test --lib`), winit
   `docs/screenshots/location-bar.png` (idle | edit | error), `chooser-location.png`. Script: `location`,
   `location-text TEXT`, `location-enter`.
 
+## Russian (2026-12-14, owner: "if the system language is Russian, Russian; if English, English")
+- The language: glass `i18n::lang()` (`MINICE_LANG`, the first entry of `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`;
+  `ru…` → Russian, else English). `.desktop` names of other apps follow the same order (`desktop_entry::messages_locale`).
+- `src/lang.rs`: `tr("Open")`, `trf("Delete “{first}”?", &[..])`, `trn("{n} file|{n} files", n)` (Russian
+  `one|few|many`), `trk!("…")` for keys in `const` tables; `RU` is the English→Russian table (287 entries). Sizes
+  (`places::human_size`: КБ/МБ/ГБ, decimal comma, 1 байт / 3 байта / 5 байт), dates (`file_view::date_text`:
+  «Сегодня, 12:40», «3 дек», «12 мар 2024») and io errors (`lang::io_error`) go through it. Test builds speak
+  English unless a test scopes Russian (`i18n::scoped`).
+- Tests (`lang::tests`): every key used has a Russian entry, every entry is used, slots and plural forms match, and no
+  English-looking literal is left outside `tr`/`trf`/`trn`/`trk!` (glass `i18n::audit`; `ALLOWED` names each
+  exception and why). New UI text: wrap it, add the Russian line, run `cargo test lang::`.
+- Fit: the conflict sheet widens (460) and sizes buttons by caption when the captions are long; kinds read
+  "PNG-изображение" so a narrow Kind column keeps the format; the info panel's "Open with" is «Открыть в…».
+- Shots: `MINICE_VPLASMA_LANG=ru_RU ~/dev/minice-desktop/tools/vplasma.sh start SESSION`, then
+  `tools/lang-shots.sh SESSION` (main list menu props info dialog delete location chooser; `MINICE_LANG=en` for the
+  English ones) -> `~/buildfs/tmp/files-shots/lang/`.
+
 ## Differs from the design (on purpose)
 - List columns 46/15/20/19 % (what the mockup's browser table renders, not its 50/14/22/14).
 - Menu/panel/toast motion: fade + small offset (iced has no transforms, no 96 % scale).

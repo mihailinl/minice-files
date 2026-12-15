@@ -1,6 +1,7 @@
 //! Background job queue: every operation runs on its own thread; the UI only reads atomics and gets
 //! events (conflict questions, completion) through a sink.
 use super::trash::Trash;
+use crate::lang::{fill, tr, trf, trk, trn};
 use super::{fsops, Answer, Choice, Conflict, Ctx, Progress, Report, Undo};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,22 +25,24 @@ pub enum JobKind {
 
 impl JobKind {
     pub fn title(&self) -> String {
-        let n = |v: &Vec<PathBuf>| {
+        // one item by its name, several by their count: (one, several) templates, `{what}` / `{n}` and `{dst}`
+        let say = |v: &Vec<PathBuf>, one: &'static str, several: &'static str, dst: Option<&PathBuf>| {
+            let dst = dst.map(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into())).unwrap_or_default();
             if v.len() == 1 {
-                format!("\u{201C}{}\u{201D}", v[0].file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
+                let what = v[0].file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                trf(one, &[("what", &what), ("dst", &dst)])
             } else {
-                format!("{} items", v.len())
+                fill(&trn(several, v.len() as u64), &[("dst", &dst)])
             }
         };
-        let dir = |p: &PathBuf| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into());
         match self {
-            JobKind::Copy { srcs, dst } => format!("Copying {} to \u{201C}{}\u{201D}", n(srcs), dir(dst)),
-            JobKind::Move { srcs, dst } | JobKind::Drop { srcs, dst } => format!("Moving {} to \u{201C}{}\u{201D}", n(srcs), dir(dst)),
-            JobKind::Duplicate(v) => format!("Duplicating {}", n(v)),
-            JobKind::Trash(v) => format!("Moving {} to the Trash", n(v)),
-            JobKind::Delete(v) => format!("Deleting {}", n(v)),
-            JobKind::Undo(u) => u.label().to_string(),
-            JobKind::Compress(v) => format!("Compressing {}", n(v)),
+            JobKind::Copy { srcs, dst } => say(srcs, trk!("Copying \u{201C}{what}\u{201D} to \u{201C}{dst}\u{201D}"), trk!("Copying {n} item to \u{201C}{dst}\u{201D}|Copying {n} items to \u{201C}{dst}\u{201D}"), Some(dst)),
+            JobKind::Move { srcs, dst } | JobKind::Drop { srcs, dst } => say(srcs, trk!("Moving \u{201C}{what}\u{201D} to \u{201C}{dst}\u{201D}"), trk!("Moving {n} item to \u{201C}{dst}\u{201D}|Moving {n} items to \u{201C}{dst}\u{201D}"), Some(dst)),
+            JobKind::Duplicate(v) => say(v, trk!("Duplicating \u{201C}{what}\u{201D}"), trk!("Duplicating {n} item|Duplicating {n} items"), None),
+            JobKind::Trash(v) => say(v, trk!("Moving \u{201C}{what}\u{201D} to the Trash"), trk!("Moving {n} item to the Trash|Moving {n} items to the Trash"), None),
+            JobKind::Delete(v) => say(v, trk!("Deleting \u{201C}{what}\u{201D}"), trk!("Deleting {n} item|Deleting {n} items"), None),
+            JobKind::Undo(u) => tr(u.label()).to_string(),
+            JobKind::Compress(v) => say(v, trk!("Compressing \u{201C}{what}\u{201D}"), trk!("Compressing {n} item|Compressing {n} items"), None),
         }
     }
 }
@@ -112,6 +115,18 @@ mod tests {
     use super::*;
     use crate::ops::testutil::tempdir;
     use std::sync::Mutex;
+
+    #[test]
+    fn titles_in_russian() {
+        let many = |n: usize| (0..n).map(|i| PathBuf::from(format!("/a/{i}"))).collect::<Vec<_>>();
+        let dst = PathBuf::from("/b/Docs");
+        minice_glass::i18n::scoped(minice_glass::i18n::Lang::Ru, || {
+            assert_eq!(JobKind::Copy { srcs: many(21), dst: dst.clone() }.title(), "Копирование 21 объекта в «Docs»");
+            assert_eq!(JobKind::Copy { srcs: many(5), dst: dst.clone() }.title(), "Копирование 5 объектов в «Docs»");
+            assert_eq!(JobKind::Trash(many(1)).title(), "Перемещение «0» в корзину");
+        });
+        assert_eq!(JobKind::Copy { srcs: many(2), dst }.title(), "Copying 2 items to \u{201C}Docs\u{201D}");
+    }
 
     #[test]
     fn job_asks_through_sink_and_finishes() {

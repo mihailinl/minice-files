@@ -2,6 +2,7 @@
 //! ("N folders, M files · X selected", free space, the tile size slider).
 use super::style::{bg, label};
 use crate::app::{App, Message};
+use crate::lang::{tr, trf, trn};
 use crate::places::human_size_round;
 use crate::ui::file_view::{self, tile_for_zoom, Mode};
 use crate::ui::{PANE_R, STATUS_H};
@@ -11,13 +12,12 @@ use minice_glass::glyph;
 
 /// "12 folders, 5 files · Cargo.toml selected" (or "3 selected").
 pub fn status_text(folders: usize, files: usize, selected: usize, first_selected: Option<&str>, streaming: bool) -> String {
-    let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
     let mut parts = Vec::new();
     if folders > 0 {
-        parts.push(plural(folders, "folder", "folders"));
+        parts.push(trn("{n} folder|{n} folders", folders as u64));
     }
     if files > 0 || folders == 0 {
-        parts.push(plural(files, "file", "files"));
+        parts.push(trn("{n} file|{n} files", files as u64));
     }
     let mut s = parts.join(", ");
     if streaming {
@@ -25,8 +25,8 @@ pub fn status_text(folders: usize, files: usize, selected: usize, first_selected
     }
     match (selected, first_selected) {
         (0, _) => {}
-        (1, Some(name)) => s.push_str(&format!(" \u{b7} {name} selected")),
-        (n, _) => s.push_str(&format!(" \u{b7} {n} selected")),
+        (1, Some(name)) => s.push_str(&format!(" \u{b7} {}", trf("{name} selected", &[("name", name)]))),
+        (n, _) => s.push_str(&format!(" \u{b7} {}", trf("{n} selected", &[("n", &n.to_string())]))),
     }
     s
 }
@@ -43,9 +43,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .cut(app.cut_idx.as_ref());
     let mut layers: Vec<Element<'_, Message>> = vec![fv.into()];
     let empty = if let Some(e) = &app.listing.error {
-        Some((glyph::INFO, format!("Can't open this folder: {e}")))
+        Some((glyph::INFO, trf("Can't open this folder: {error}", &[("error", &e.to_string())])))
     } else if app.listing.complete && app.listing.order.is_empty() {
-        Some(if app.search.is_empty() { (app.dir_glyph(&app.listing.dir), if app.in_trash() { "Trash is empty".to_string() } else { "This folder is empty".to_string() }) } else { (glyph::SEARCH, "Nothing matches".to_string()) })
+        Some(if app.search.is_empty() { (app.dir_glyph(&app.listing.dir), if app.in_trash() { tr("Trash is empty").to_string() } else { tr("This folder is empty").to_string() }) } else { (glyph::SEARCH, tr("Nothing matches").to_string()) })
     } else {
         None
     };
@@ -77,7 +77,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     });
     let mut bar = row![label(s, 12.0, t.muted).width(Length::Fill)].spacing(12).align_y(Alignment::Center);
     if let Some(f) = app.free_space {
-        bar = bar.push(label(format!("{} free", human_size_round(f)), 12.0, t.muted));
+        bar = bar.push(label(trf("{size} free", &[("size", &human_size_round(f))]), 12.0, t.muted));
     }
     bar = bar.push(glyph::icon(glyph::ZOOM_SMALL, 14.0, 1.6, fade(t.muted))).push(zoom);
     let rule = t.white(0.05);
@@ -98,6 +98,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_status_line_in_russian() {
+        minice_glass::i18n::scoped(minice_glass::i18n::Lang::Ru, || {
+            assert_eq!(status_text(2, 21, 0, None, false), "2 папки, 21 файл");
+            assert_eq!(status_text(5, 1, 3, None, false), "5 папок, 1 файл \u{b7} Выбрано: 3");
+            assert_eq!(status_text(11, 0, 1, Some("astra"), false), "11 папок \u{b7} Выбрано: astra");
+            assert_eq!(status_text(0, 0, 0, None, false), "0 файлов");
+        });
+    }
 
     #[test]
     fn status_line_reads_like_the_mockup() {

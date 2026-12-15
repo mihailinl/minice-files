@@ -14,6 +14,7 @@ pub mod bus;
 #[cfg(test)]
 mod fake;
 
+use crate::lang::{tr, trf, trk};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -143,7 +144,7 @@ impl Volume {
     pub fn encryption_line(&self) -> Option<String> {
         let c = self.crypto.as_ref()?;
         let v = if c.version.is_empty() { "LUKS".to_string() } else { format!("LUKS{}", c.version.trim_start_matches("LUKS")) };
-        Some(format!("Encrypted ({v}), {}", if self.state == VolState::Locked { "locked" } else { "unlocked" }))
+        Some(if self.state == VolState::Locked { trf("Encrypted ({v}), locked", &[("v", &v)]) } else { trf("Encrypted ({v}), unlocked", &[("v", &v)]) })
     }
     /// "Ultra Trek" or "SanDisk Ultra Trek".
     pub fn model(&self) -> Option<String> {
@@ -154,7 +155,7 @@ impl Volume {
     pub fn connection(&self) -> Option<&'static str> {
         match self.drive.as_ref()?.connection_bus.as_str() {
             "usb" => Some("USB"),
-            "sdio" => Some("SD card"),
+            "sdio" => Some(tr("SD card")),
             "ieee1394" => Some("FireWire"),
             _ => None,
         }
@@ -182,13 +183,13 @@ pub fn volumes(blocks: &[Block], drives: &[Drive]) -> Vec<Volume> {
         }
         let d = drive(&b.drive);
         let removable = d.as_ref().is_some_and(|d| d.removable || d.media_removable || d.ejectable || matches!(d.connection_bus.as_str(), "usb" | "sdio"));
-        let size_name = |what: &str| format!("{} {what}", crate::places::human_size(b.size));
+        let size_name = |what: &'static str| trf(what, &[("size", &crate::places::human_size(b.size))]);
         let vol = if let Some(clear) = &b.encrypted {
             let crypto = Some(Crypto { container: b.object.clone(), device: b.device.clone(), version: b.id_version.clone() });
             match blocks.iter().find(|c| &c.object == clear && clear != ROOT) {
                 Some(c) => {
                     let mounted = c.filesystem.as_ref().and_then(|m| m.first().cloned());
-                    let name = [&c.label, &b.label, &b.hint_name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| size_name("Encrypted Drive"));
+                    let name = [&c.label, &b.label, &b.hint_name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| size_name(trk!("{size} Encrypted Drive")));
                     Volume {
                         name,
                         fs_object: c.object.clone(),
@@ -206,7 +207,7 @@ pub fn volumes(blocks: &[Block], drives: &[Drive]) -> Vec<Volume> {
                     }
                 }
                 None => Volume {
-                    name: [&b.label, &b.hint_name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| size_name("Encrypted Drive")),
+                    name: [&b.label, &b.hint_name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| size_name(trk!("{size} Encrypted Drive"))),
                     fs_object: String::new(),
                     device: b.device.clone(),
                     crypto,
@@ -226,7 +227,7 @@ pub fn volumes(blocks: &[Block], drives: &[Drive]) -> Vec<Volume> {
                 continue;
             }
             Volume {
-                name: [&b.label, &b.hint_name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| size_name("Volume")),
+                name: [&b.label, &b.hint_name].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| size_name(trk!("{size} Volume"))),
                 fs_object: b.object.clone(),
                 device: b.device.clone(),
                 crypto: None,
@@ -268,10 +269,10 @@ pub enum BusError {
 impl std::fmt::Display for BusError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BusError::WrongPassphrase => f.write_str("Wrong passphrase"),
-            BusError::Cancelled => f.write_str("Cancelled"),
-            BusError::NeedPassphrase => f.write_str("A passphrase is needed"),
-            BusError::NotReady => f.write_str("The disk is not ready yet"),
+            BusError::WrongPassphrase => f.write_str(tr("Wrong passphrase")),
+            BusError::Cancelled => f.write_str(tr("Cancelled")),
+            BusError::NeedPassphrase => f.write_str(tr("A passphrase is needed")),
+            BusError::NotReady => f.write_str(tr("The disk is not ready yet")),
             BusError::Failed(m) => f.write_str(m),
         }
     }
@@ -315,7 +316,7 @@ fn open_with(bus: &dyn DiskBus, vol: &Volume, pass: Option<&Secret>, pause: Dura
         VolState::Mounted(p) => Ok(p.clone()),
         VolState::Unmounted => mount_when_ready(bus, &vol.fs_object, pause),
         VolState::Locked => {
-            let crypto = vol.crypto.as_ref().ok_or_else(|| BusError::Failed("Not an encrypted disk".into()))?;
+            let crypto = vol.crypto.as_ref().ok_or_else(|| BusError::Failed(tr("Not an encrypted disk").into()))?;
             let pass = pass.filter(|p| !p.is_empty()).ok_or(BusError::NeedPassphrase)?;
             let clear = bus.unlock(&crypto.container, pass)?;
             mount_when_ready(bus, &clear, pause)
@@ -323,15 +324,11 @@ fn open_with(bus: &dyn DiskBus, vol: &Volume, pass: Option<&Secret>, pause: Dura
     }
 }
 
-fn quoted(vol: &Volume) -> String {
-    format!("\u{201C}{}\u{201D}", vol.name)
-}
-
 fn refuse_system(vol: &Volume) -> Result<(), BusError> {
     if vol.can_control() {
         Ok(())
     } else {
-        Err(BusError::Failed("System disks are not unmounted here".into()))
+        Err(BusError::Failed(tr("System disks are not unmounted here").into()))
     }
 }
 
@@ -340,26 +337,26 @@ pub fn unmount(bus: &dyn DiskBus, vol: &Volume) -> Result<String, BusError> {
     if vol.mount_point().is_some() {
         bus.unmount(&vol.fs_object)?;
     }
-    Ok(format!("{} unmounted", quoted(vol)))
+    Ok(trf("\u{201C}{name}\u{201D} unmounted", &[("name", &vol.name)]))
 }
 
 /// Unmount, then lock the LUKS container.
 pub fn lock(bus: &dyn DiskBus, vol: &Volume) -> Result<String, BusError> {
     refuse_system(vol)?;
-    let crypto = vol.crypto.as_ref().ok_or_else(|| BusError::Failed("Not an encrypted disk".into()))?;
+    let crypto = vol.crypto.as_ref().ok_or_else(|| BusError::Failed(tr("Not an encrypted disk").into()))?;
     if vol.mount_point().is_some() {
         bus.unmount(&vol.fs_object)?;
     }
     if vol.state != VolState::Locked {
         bus.lock(&crypto.container)?;
     }
-    Ok(format!("{} locked", quoted(vol)))
+    Ok(trf("\u{201C}{name}\u{201D} locked", &[("name", &vol.name)]))
 }
 
 /// Unmount, lock, then power the drive off (or eject its medium): safe to pull out.
 pub fn eject(bus: &dyn DiskBus, vol: &Volume) -> Result<String, BusError> {
     refuse_system(vol)?;
-    let drive = vol.drive.as_ref().filter(|d| d.can_power_off || d.ejectable).ok_or_else(|| BusError::Failed("This disk cannot be ejected".into()))?;
+    let drive = vol.drive.as_ref().filter(|d| d.can_power_off || d.ejectable).ok_or_else(|| BusError::Failed(tr("This disk cannot be ejected").into()))?;
     if vol.mount_point().is_some() {
         bus.unmount(&vol.fs_object)?;
     }
@@ -373,7 +370,7 @@ pub fn eject(bus: &dyn DiskBus, vol: &Volume) -> Result<String, BusError> {
     } else {
         bus.eject(&drive.object)?;
     }
-    Ok(format!("{} can be removed", quoted(vol)))
+    Ok(trf("\u{201C}{name}\u{201D} can be removed", &[("name", &vol.name)]))
 }
 
 #[cfg(test)]

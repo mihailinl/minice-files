@@ -1,4 +1,5 @@
 //! The operations themselves (blocking; called on job threads).
+use crate::lang::{tr, trf, trn};
 use super::naming;
 use super::{io_msg, Choice, Conflict, Ctx, Report, Undo};
 use std::ffi::CString;
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 fn cstr(p: &Path) -> io::Result<CString> {
-    CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))
+    CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, tr("NUL in path")))
 }
 
 /// rename(2) that fails with AlreadyExists instead of replacing (renameat2 RENAME_NOREPLACE). On filesystems
@@ -195,7 +196,7 @@ pub fn copy_tree(src: &Path, dst: &Path, ctx: &Ctx, errors: &mut Vec<(PathBuf, S
         copy_file(src, dst, ctx)?;
         made.push(Made { src: src.to_path_buf(), dst: dst.to_path_buf(), kind: MadeKind::File { len: m.len(), id: ident(&m) } });
     } else {
-        errors.push((src.to_path_buf(), "special files (devices, sockets, pipes) are not copied".into()));
+        errors.push((src.to_path_buf(), tr("special files (devices, sockets, pipes) are not copied").into()));
     }
     ctx.progress.done_items.fetch_add(1, Ordering::Relaxed);
     Ok(())
@@ -245,21 +246,21 @@ fn open_dir_at(dirfd: libc::c_int, name: &CString) -> io::Result<std::os::fd::Ow
 }
 
 fn other_volume() -> io::Error {
-    io::Error::other("it is on another volume (a mount point), so it was not deleted")
+    io::Error::other(tr("it is on another volume (a mount point), so it was not deleted"))
 }
 
 /// Delete a file, link or folder permanently, through directory fds (`*at` calls, O_NOFOLLOW): links are
 /// removed, never followed, a folder swapped for a link mid-walk is refused, and the walk never crosses into
 /// another filesystem (a mount point inside is refused and reported).
 pub fn delete_tree(p: &Path, ctx: Option<&Ctx>) -> io::Result<()> {
-    let name = p.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let name = p.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, tr("no file name")))?;
     let parent = p.parent().filter(|q| !q.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let pfd = open_dir_at(libc::AT_FDCWD, &cstr(parent)?)?;
     use std::os::fd::AsRawFd;
     let mut pst: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: valid fd and out pointer.
     unsafe { libc::fstat(pfd.as_raw_fd(), &mut pst) };
-    let cname = CString::new(name.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in name"))?;
+    let cname = CString::new(name.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, tr("NUL in name")))?;
     let st = lstat_at(pfd.as_raw_fd(), &cname)?;
     if st.st_mode & libc::S_IFMT == libc::S_IFDIR && st.st_dev != pst.st_dev {
         return Err(other_volume());
@@ -279,7 +280,7 @@ fn delete_at(dirfd: libc::c_int, name: &CString, dev: libc::dev_t, shown: &Path,
         // SAFETY: valid fd and out pointer.
         unsafe { libc::fstat(fd.as_raw_fd(), &mut fst) };
         if fst.st_dev != st.st_dev || fst.st_ino != st.st_ino {
-            return Err(io::Error::other("the folder changed while it was being deleted"));
+            return Err(io::Error::other(tr("the folder changed while it was being deleted")));
         }
         // list through the open fd (its /proc magic link is the opened folder itself, not a path lookup)
         let names: Vec<std::ffi::OsString> = fs::read_dir(format!("/proc/self/fd/{}", fd.as_raw_fd()))?.filter_map(|e| e.ok().map(|e| e.file_name())).collect();
@@ -287,7 +288,7 @@ fn delete_at(dirfd: libc::c_int, name: &CString, dev: libc::dev_t, shown: &Path,
             if ctx.map(|c| c.cancelled()).unwrap_or(false) {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
             }
-            let cn = CString::new(n.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in name"))?;
+            let cn = CString::new(n.as_bytes()).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, tr("NUL in name")))?;
             delete_at(fd.as_raw_fd(), &cn, dev, &shown.join(&n), ctx)?;
         }
         // SAFETY: valid fd and C string.
@@ -388,7 +389,7 @@ fn target_for(src: &Path, dst_dir: &Path, remaining: usize, ctx: &mut Ctx, repor
         Choice::KeepBoth => Ok(Some(naming::keep_both_name(dst_dir, &name.to_string_lossy(), src_is_dir))),
         Choice::Replace => {
             if is_inside(&dst, src) || is_inside(src, &dst) {
-                report.errors.push((src.to_path_buf(), "can't replace a folder with an item inside it".into()));
+                report.errors.push((src.to_path_buf(), tr("can't replace a folder with an item inside it").into()));
                 return Ok(None);
             }
             // never destroy: the replaced item goes to the Trash
@@ -398,7 +399,7 @@ fn target_for(src: &Path, dst_dir: &Path, remaining: usize, ctx: &mut Ctx, repor
                     Ok(Some(dst))
                 }
                 Err(e) => {
-                    report.errors.push((dst.clone(), format!("couldn't move the old item to the Trash ({})", io_msg(&e))));
+                    report.errors.push((dst.clone(), trf("couldn't move the old item to the Trash ({error})", &[("error", &io_msg(&e))])));
                     Ok(None)
                 }
             }
@@ -416,7 +417,7 @@ fn transfer(srcs: &[PathBuf], dst_dir: &Path, ctx: &mut Ctx, mode: Mode) -> Repo
             break;
         }
         if fs::symlink_metadata(src).map(|m| m.is_dir()).unwrap_or(false) && is_inside(dst_dir, src) {
-            report.errors.push((src.clone(), "can't put a folder inside itself".into()));
+            report.errors.push((src.clone(), tr("can't put a folder inside itself").into()));
             continue;
         }
         let dst = match target_for(src, dst_dir, srcs.len() - i - 1, ctx, &mut report, mode) {
@@ -441,14 +442,14 @@ fn transfer(srcs: &[PathBuf], dst_dir: &Path, ctx: &mut Ctx, mode: Mode) -> Repo
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                 report.cancelled = true;
                 if report.replaced.contains(&dst) {
-                    report.errors.push((src.clone(), "cancelled; the item it was replacing is in the Trash".into()));
+                    report.errors.push((src.clone(), tr("cancelled; the item it was replacing is in the Trash").into()));
                 }
                 break;
             }
             Err(e) => {
                 let mut msg = io_msg(&e);
                 if report.replaced.contains(&dst) {
-                    msg.push_str("; the item it was replacing is in the Trash");
+                    msg.push_str(tr("; the item it was replacing is in the Trash"));
                 }
                 report.errors.push((src.clone(), msg))
             }
@@ -504,7 +505,7 @@ fn move_one(src: &Path, dst: &Path, ctx: &Ctx, report: &mut Report) -> io::Resul
     if !verified {
         rollback(&made);
         report.errors.extend(errs);
-        return Err(io::Error::other("the copy could not be verified, the original was kept"));
+        return Err(io::Error::other(tr("the copy could not be verified, the original was kept")));
     }
     #[cfg(test)]
     AFTER_COPY.with(|h| {
@@ -532,7 +533,7 @@ fn move_one(src: &Path, dst: &Path, ctx: &Ctx, report: &mut Report) -> io::Resul
         }
     }
     if kept > 0 {
-        report.errors.push((src.to_path_buf(), format!("moved; {kept} item(s) that changed during the move were left in the original place")));
+        report.errors.push((src.to_path_buf(), trn("moved; {n} item that changed during the move was left in the original place|moved; {n} items that changed during the move were left in the original place", kept as u64)));
     }
     Ok(())
 }
@@ -695,7 +696,7 @@ pub fn undo(u: &Undo, ctx: &mut Ctx) -> Report {
                 let mut r = Report::default();
                 if fs::symlink_metadata(before).is_ok() {
                     // something new has the old name: never replace it, leave the item where it is
-                    report.errors.push((now.clone(), "an item with that name already exists in the original place".into()));
+                    report.errors.push((now.clone(), tr("an item with that name already exists in the original place").into()));
                     continue;
                 }
                 match move_one(now, before, ctx, &mut r) {

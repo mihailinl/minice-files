@@ -2,6 +2,7 @@
 //! `/proc/self/mountinfo`, size from statvfs, label and UUID from `/dev/disk/by-*`, model, connection (NVMe, SATA,
 //! USB, SD card) and SSD/HDD from sysfs. All plain file reads, done on a worker. Mounting, unmounting, locking and
 //! ejecting are `crate::udisks`.
+use crate::lang::tr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -47,11 +48,11 @@ pub fn connection_of(sys_path: &str) -> Option<&'static str> {
     } else if sys_path.contains("/nvme/") {
         Some("NVMe")
     } else if sys_path.contains("/mmc") {
-        Some("SD card")
+        Some(tr("SD card"))
     } else if sys_path.contains("/ata") {
         Some("SATA")
     } else if sys_path.contains("/virtio") {
-        Some("Virtual")
+        Some(tr("Virtual"))
     } else {
         None
     }
@@ -138,7 +139,7 @@ mod tests {
         assert_eq!(connection_of("/sys/devices/pci0000:00/0000:00:02.2/0000:0f:00.0/nvme/nvme0/nvme0n1"), Some("NVMe"));
         assert_eq!(connection_of("/sys/devices/pci0000:00/0000:0e:00.0/ata1/host0/target0:0:0/0:0:0:0/block/sda"), Some("SATA"));
         assert_eq!(connection_of("/sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdb"), Some("USB"));
-        assert_eq!(connection_of("/sys/devices/platform/mmc0/mmc0:0001/block/mmcblk0"), Some("SD card"));
+        assert_eq!(connection_of("/sys/devices/platform/mmc0/mmc0:0001/block/mmcblk0"), Some(tr("SD card")));
     }
 
     #[test]

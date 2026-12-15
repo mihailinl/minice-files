@@ -1,6 +1,7 @@
 //! Compress: the selected items into one archive next to them, with the system's `zip` (links kept as links), or
 //! `tar` + gzip when there is no `zip`. The archive gets a free name ("name.zip", "name 2.zip"); a cancelled or failed
 //! run removes only the archive it was writing.
+use crate::lang::tr;
 use super::{naming, Ctx, Report, Undo};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -24,7 +25,7 @@ pub fn archive_path(items: &[PathBuf], tool: Tool) -> Option<PathBuf> {
         let is_dir = std::fs::symlink_metadata(&items[0]).map(|m| m.is_dir()).unwrap_or(false);
         naming::split_ext(&name, is_dir).0.to_string()
     } else {
-        "Archive".to_string()
+        tr("Archive").to_string()
     };
     let name = format!("{stem}{ext}");
     let first = dir.join(&name);
@@ -38,7 +39,7 @@ fn tool(find: impl Fn(&str) -> Option<PathBuf>) -> Option<(Tool, PathBuf)> {
 pub fn compress(items: &[PathBuf], ctx: &mut Ctx) -> Report {
     let mut report = Report::default();
     let Some((tool, exe)) = tool(crate::opener::find_on_path) else {
-        report.errors.push((items.first().cloned().unwrap_or_default(), "no zip or tar on this system".into()));
+        report.errors.push((items.first().cloned().unwrap_or_default(), tr("no zip or tar on this system").into()));
         return report;
     };
     let Some(dest) = archive_path(items, tool) else { return report };
@@ -77,7 +78,7 @@ pub fn compress(items: &[PathBuf], ctx: &mut Ctx) -> Report {
     }
     let _ = std::fs::remove_file(&dest);
     if !report.cancelled {
-        report.errors.push((dest, "could not compress".into()));
+        report.errors.push((dest, tr("could not compress").into()));
     }
     report
 }

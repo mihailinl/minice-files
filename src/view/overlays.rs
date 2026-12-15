@@ -5,6 +5,7 @@ use super::style::{bg, floating, icon_button, label, medium, pill, semibold};
 use crate::app::{App, ContextMenu, MenuAction, MenuTarget, Message, RENAME_ID};
 use crate::model::SortKey;
 use crate::ops::Choice;
+use crate::lang::{tr, trf, trn};
 use crate::places::human_size;
 use crate::ui::file_view::Mode;
 use crate::ui::{progress, tiles};
@@ -63,19 +64,19 @@ pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
         MenuTarget::Items { on_dir } => item_menu(*on_dir, cx.in_trash),
         MenuTarget::Background => {
             let mut v = vec![
-                act(glyph::NEW_TAB, "New folder", "Ctrl+Shift+N", A::NewFolder),
-                act(glyph::COPY, "Paste", "Ctrl+V", A::Paste),
-                act(glyph::TERMINAL, "Open terminal here", "", A::Terminal),
+                act(glyph::NEW_TAB, tr("New folder"), "Ctrl+Shift+N", A::NewFolder),
+                act(glyph::COPY, tr("Paste"), "Ctrl+V", A::Paste),
+                act(glyph::TERMINAL, tr("Open terminal here"), "", A::Terminal),
                 Item::Sep,
-                if cx.mode == Mode::Grid { act(glyph::LIST, "View as list", "Ctrl+2", A::ViewList) } else { act(glyph::GRID, "View as grid", "Ctrl+1", A::ViewGrid) },
-                act(glyph::INFO, if cx.show_hidden { "Hide hidden files" } else { "Show hidden files" }, "Ctrl+H", A::ToggleHidden),
+                if cx.mode == Mode::Grid { act(glyph::LIST, tr("View as list"), "Ctrl+2", A::ViewList) } else { act(glyph::GRID, tr("View as grid"), "Ctrl+1", A::ViewGrid) },
+                act(glyph::INFO, if cx.show_hidden { tr("Hide hidden files") } else { tr("Show hidden files") }, "Ctrl+H", A::ToggleHidden),
                 Item::Sep,
             ];
-            for (key, label) in [(SortKey::Name, "Sort by name"), (SortKey::Size, "Sort by size"), (SortKey::Modified, "Sort by date"), (SortKey::Kind, "Sort by kind")] {
+            for (key, label) in [(SortKey::Name, tr("Sort by name")), (SortKey::Size, tr("Sort by size")), (SortKey::Modified, tr("Sort by date")), (SortKey::Kind, tr("Sort by kind"))] {
                 v.push(act(if cx.sort == key { glyph::CHECK } else { "" }, label, "", A::Sort(key)));
             }
             if cx.in_trash {
-                v.extend([Item::Sep, danger(glyph::TRASH, "Empty Trash", "", A::EmptyTrash)]);
+                v.extend([Item::Sep, danger(glyph::TRASH, tr("Empty Trash"), "", A::EmptyTrash)]);
             }
             v
         }
@@ -84,34 +85,34 @@ pub fn menu_items(target: &MenuTarget, cx: &MenuCtx) -> Vec<Item> {
             if p.needs_mount() {
                 return unmounted_disk_menu(p);
             }
-            let mut v = vec![act(glyph::OPEN_WITH, "Open", "", A::Open), act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab)];
+            let mut v = vec![act(glyph::OPEN_WITH, tr("Open"), "", A::Open), act(glyph::NEW_TAB, tr("Open in new tab"), "", A::OpenInNewTab)];
             if kind == RowKind::Trash {
-                v.extend([Item::Sep, danger(glyph::TRASH, "Empty Trash", "", A::EmptyTrash)]);
+                v.extend([Item::Sep, danger(glyph::TRASH, tr("Empty Trash"), "", A::EmptyTrash)]);
                 return v;
             }
-            v.push(act(glyph::TERMINAL, "Open terminal here", "", A::Terminal));
+            v.push(act(glyph::TERMINAL, tr("Open terminal here"), "", A::Terminal));
             v.push(Item::Sep);
             if let Some(vol) = p.volume.as_ref().filter(|_| kind == (RowKind::Disk { removable: true })) {
-                v.push(act(glyph::DRIVE, "Unmount", "", A::Unmount));
+                v.push(act(glyph::DRIVE, tr("Unmount"), "", A::Unmount));
                 if vol.crypto.is_some() {
-                    v.push(act(glyph::LOCK, "Lock", "", A::Lock));
+                    v.push(act(glyph::LOCK, tr("Lock"), "", A::Lock));
                 }
                 if vol.can_eject() {
-                    v.push(act(glyph::EJECT, "Eject", "", A::Eject));
+                    v.push(act(glyph::EJECT, tr("Eject"), "", A::Eject));
                 }
                 v.push(Item::Sep);
             }
-            let copy = if matches!(kind, RowKind::Disk { .. } | RowKind::Network) { "Copy mount path" } else { "Copy path" };
-            v.extend([act(glyph::LINK, copy, "", A::CopyPath), act(glyph::INFO, "Properties", "", A::Properties)]);
+            let copy = if matches!(kind, RowKind::Disk { .. } | RowKind::Network) { tr("Copy mount path") } else { tr("Copy path") };
+            v.extend([act(glyph::LINK, copy, "", A::CopyPath), act(glyph::INFO, tr("Properties"), "", A::Properties)]);
             v
         }
         MenuTarget::Tab(_) => {
-            let mut v = vec![act(glyph::PLUS, "New tab", "Ctrl+T", A::NewTab)];
+            let mut v = vec![act(glyph::PLUS, tr("New tab"), "Ctrl+T", A::NewTab)];
             if cx.tabs > 1 {
-                v.push(act(glyph::CLOSE, "Close tab", "Ctrl+W", A::CloseTab));
-                v.push(act(glyph::CLOSE, "Close other tabs", "", A::CloseOtherTabs));
+                v.push(act(glyph::CLOSE, tr("Close tab"), "Ctrl+W", A::CloseTab));
+                v.push(act(glyph::CLOSE, tr("Close other tabs"), "", A::CloseOtherTabs));
             }
-            v.extend([Item::Sep, act(glyph::TERMINAL, "Open terminal here", "", A::Terminal), act(glyph::LINK, "Copy path", "", A::CopyPath), act(glyph::INFO, "Properties", "", A::Properties)]);
+            v.extend([Item::Sep, act(glyph::TERMINAL, tr("Open terminal here"), "", A::Terminal), act(glyph::LINK, tr("Copy path"), "", A::CopyPath), act(glyph::INFO, tr("Properties"), "", A::Properties)]);
             v
         }
     }
@@ -123,51 +124,51 @@ fn unmounted_disk_menu(p: &crate::places::Place) -> Vec<Item> {
     use MenuAction as A;
     let Some(vol) = &p.volume else { return Vec::new() };
     let locked = vol.state == crate::udisks::VolState::Locked;
-    let mut v = vec![if locked { act(glyph::UNLOCK, "Unlock\u{2026}", "", A::Open) } else { act(glyph::OPEN_WITH, "Open", "", A::Open) }];
+    let mut v = vec![if locked { act(glyph::UNLOCK, tr("Unlock\u{2026}"), "", A::Open) } else { act(glyph::OPEN_WITH, tr("Open"), "", A::Open) }];
     if !locked {
-        v.push(act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab));
+        v.push(act(glyph::NEW_TAB, tr("Open in new tab"), "", A::OpenInNewTab));
     }
     v.push(Item::Sep);
     if vol.can_control() {
         if vol.crypto.is_some() && !locked {
-            v.push(act(glyph::LOCK, "Lock", "", A::Lock));
+            v.push(act(glyph::LOCK, tr("Lock"), "", A::Lock));
         }
         if vol.can_eject() {
-            v.push(act(glyph::EJECT, "Eject", "", A::Eject));
+            v.push(act(glyph::EJECT, tr("Eject"), "", A::Eject));
         }
     }
     if v.last() != Some(&Item::Sep) {
         v.push(Item::Sep);
     }
-    v.push(act(glyph::INFO, "Properties", "", A::Properties));
+    v.push(act(glyph::INFO, tr("Properties"), "", A::Properties));
     v
 }
 
 /// The handoff's menu for a file or a folder.
 fn item_menu(on_dir: bool, in_trash: bool) -> Vec<Item> {
     use MenuAction as A;
-    let mut v = vec![act(glyph::OPEN_WITH, "Open", "Enter", A::Open)];
+    let mut v = vec![act(glyph::OPEN_WITH, tr("Open"), "Enter", A::Open)];
     if on_dir {
-        v.push(act(glyph::NEW_TAB, "Open in new tab", "", A::OpenInNewTab));
-        v.push(act(glyph::TERMINAL, "Open terminal here", "", A::Terminal));
+        v.push(act(glyph::NEW_TAB, tr("Open in new tab"), "", A::OpenInNewTab));
+        v.push(act(glyph::TERMINAL, tr("Open terminal here"), "", A::Terminal));
     } else {
-        v.push(act(glyph::OPEN_WITH, "Open with\u{2026}", "", A::OpenWith));
-        v.push(act(glyph::ZIP, "Compress", "", A::Compress));
+        v.push(act(glyph::OPEN_WITH, tr("Open with\u{2026}"), "", A::OpenWith));
+        v.push(act(glyph::ZIP, tr("Compress"), "", A::Compress));
     }
     v.extend([
         Item::Sep,
-        act(glyph::COPY, "Copy", "Ctrl+C", A::Copy),
-        act(glyph::CUT, "Cut", "Ctrl+X", A::Cut),
-        act(glyph::RENAME, "Rename", "F2", A::Rename),
-        act(glyph::LINK, "Copy path", "Ctrl+Alt+C", A::CopyPath),
+        act(glyph::COPY, tr("Copy"), "Ctrl+C", A::Copy),
+        act(glyph::CUT, tr("Cut"), "Ctrl+X", A::Cut),
+        act(glyph::RENAME, tr("Rename"), "F2", A::Rename),
+        act(glyph::LINK, tr("Copy path"), "Ctrl+Alt+C", A::CopyPath),
         Item::Sep,
-        act(glyph::INFO, "Properties", "Alt+Enter", A::Properties),
+        act(glyph::INFO, tr("Properties"), "Alt+Enter", A::Properties),
         Item::Sep,
     ]);
     v.push(if in_trash {
-        Item::Act { glyph: glyph::TRASH, label: "Delete permanently", keys: "Del", action: A::DeletePermanently, danger: true }
+        Item::Act { glyph: glyph::TRASH, label: tr("Delete permanently"), keys: "Del", action: A::DeletePermanently, danger: true }
     } else {
-        Item::Act { glyph: glyph::TRASH, label: "Move to Trash", keys: "Del", action: A::Trash, danger: true }
+        Item::Act { glyph: glyph::TRASH, label: tr("Move to Trash"), keys: "Del", action: A::Trash, danger: true }
     });
     v
 }
@@ -220,17 +221,23 @@ fn menu<'a>(app: &'a App, cm: &ContextMenu, now: Instant) -> Element<'a, Message
 /// "1.2 GB of 3.4 GB · 48 s left"
 pub fn progress_text(done: u64, total: u64, items_done: u64, items_total: u64, elapsed: Duration, preparing: bool) -> String {
     if preparing && total == 0 {
-        return "Preparing\u{2026}".into();
+        return tr("Preparing\u{2026}").into();
     }
     if total == 0 {
-        return format!("{items_done} of {items_total} items");
+        return trf("{done} of {total} items", &[("done", &items_done.to_string()), ("total", &items_total.to_string())]);
     }
-    let mut s = format!("{} of {}", human_size(done), human_size(total));
+    let mut s = trf("{done} of {total}", &[("done", &human_size(done)), ("total", &human_size(total))]);
     let secs = elapsed.as_secs_f64();
     if done > 0 && secs > 0.5 && done < total {
         let left = (total - done) as f64 / (done as f64 / secs);
         s.push_str(" \u{b7} ");
-        s.push_str(&if left < 60.0 { format!("{} s left", left.ceil() as u64) } else if left < 3600.0 { format!("{} min left", (left / 60.0).ceil() as u64) } else { format!("{:.1} h left", left / 3600.0) });
+        s.push_str(&if left < 60.0 {
+            trf("{n} s left", &[("n", &(left.ceil() as u64).to_string())])
+        } else if left < 3600.0 {
+            trf("{n} min left", &[("n", &((left / 60.0).ceil() as u64).to_string())])
+        } else {
+            trf("{n} h left", &[("n", &crate::lang::decimal(format!("{:.1}", left / 3600.0)))])
+        });
     }
     s
 }
@@ -252,7 +259,7 @@ fn copy_toast(app: &App, now: Instant) -> Option<Element<'_, Message>> {
         job.started.elapsed(),
         pr.preparing.load(Ordering::Relaxed),
     );
-    let detail = if paused { "Paused".to_string() } else { detail };
+    let detail = if paused { tr("Paused").to_string() } else { detail };
     let (soft, accent) = (t.accent_soft, t.accent);
     let g = match job.kind {
         "move" => glyph::CUT,
@@ -260,7 +267,7 @@ fn copy_toast(app: &App, now: Instant) -> Option<Element<'_, Message>> {
         _ => glyph::COPY,
     };
     let badge = container(glyph::icon(g, 18.0, 1.6, accent)).width(36).height(36).center(36).style(move |_| container::Style { background: bg(soft), border: border::rounded(11), ..Default::default() });
-    let title = job.title.replace(['\u{201C}', '\u{201D}'], "");
+    let title = job.title.replace(['\u{201C}', '\u{201D}', '\u{AB}', '\u{BB}'], "");
     let words = column![medium(title, 14.0, t.ink).wrapping(iced::widget::text::Wrapping::None), label(detail, 12.0, t.muted)].width(Length::Fill).clip(true);
     let head = row![
         badge,
@@ -301,12 +308,12 @@ fn conflict<'a>(app: &'a App, c: &'a crate::ops::Conflict) -> Element<'a, Messag
     let t = &app.glass.tokens;
     let name = c.dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let place = c.dst.parent().map(|p| app.dir_name(p)).unwrap_or_else(|| "/".into());
-    let title = format!("\u{201C}{name}\u{201D} already exists in {place}");
-    let body = if c.dst_is_dir { "Replacing it moves the existing folder and everything in it to the Trash.".to_string() } else { "Replacing it moves the existing item to the Trash.".to_string() };
+    let title = trf("\u{201C}{name}\u{201D} already exists in {place}", &[("name", &name), ("place", &place)]);
+    let body = if c.dst_is_dir { tr("Replacing it moves the existing folder and everything in it to the Trash.") } else { tr("Replacing it moves the existing item to the Trash.") }.to_string();
     let kind = crate::kind::from_name(&name).unwrap_or(crate::kind::Kind::Generic);
     let (hue, g) = tiles::tile(kind, &name, c.dst_is_dir, tiles::Special::None);
     let tile = titlebar::tile(t, hue, g, 52.0, 15.0, 24.0, true).into();
-    let extra: Option<Element<'_, Message>> = (c.remaining > 0).then(|| checkbox(app.apply_all).label(format!("Apply to all ({} more)", c.remaining)).on_toggle(Message::ApplyAll).size(15).text_size(13).into());
+    let extra: Option<Element<'_, Message>> = (c.remaining > 0).then(|| checkbox(app.apply_all).label(trf("Apply to all ({n} more)", &[("n", &c.remaining.to_string())])).on_toggle(Message::ApplyAll).size(15).text_size(13).into());
     let b = |l: &str, ch: Choice, primary: bool| -> Element<'_, Message> {
         if primary {
             pill(l.into(), Message::Answer(ch), t.accent, t.on_accent, true, true, t)
@@ -314,21 +321,28 @@ fn conflict<'a>(app: &'a App, c: &'a crate::ops::Conflict) -> Element<'a, Messag
             pill(l.into(), Message::Answer(ch), t.field, t.ink, false, true, t)
         }
     };
-    dialog(app, tile, title, body, extra, vec![b("Stop", Choice::Cancel, false), b("Skip", Choice::Skip, false), b("Keep both", Choice::KeepBoth, false), b("Replace", Choice::Replace, true)])
+    let captions = [(tr("Stop"), Choice::Cancel, false), (tr("Skip"), Choice::Skip, false), (tr("Keep both"), Choice::KeepBoth, false), (tr("Replace"), Choice::Replace, true)];
+    // captions longer than English's (Russian is ~50 % longer here): a wider card, each button as wide as its caption
+    let long = captions.iter().map(|c| c.0.chars().count()).sum::<usize>() > 26;
+    let buttons = captions
+        .into_iter()
+        .map(|(l, ch, primary)| if long { container(b(l, ch, primary)).width(Length::FillPortion(l.chars().count() as u16 + 8)).into() } else { b(l, ch, primary) })
+        .collect();
+    dialog_w(app, if long { 460.0 } else { 380.0 }, tile, title, body, extra, buttons)
 }
 
 fn delete<'a>(app: &'a App, n: usize, first: String) -> Element<'a, Message> {
     let t = &app.glass.tokens;
     if app.confirm_empty {
         let tile = titlebar::tile(t, "strawberry", glyph::TRASH, 52.0, 15.0, 24.0, true).into();
-        let title = if n == 1 { "Empty the Trash? 1 item is in it.".to_string() } else { format!("Empty the Trash? {n} items are in it.") };
-        let buttons = vec![pill("Cancel".into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill("Empty Trash".into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
-        return dialog(app, tile, title, "They will be gone for good: this cannot be undone.".into(), None, buttons);
+        let title = trn("Empty the Trash? {n} item is in it.|Empty the Trash? {n} items are in it.", n as u64);
+        let buttons = vec![pill(tr("Cancel").into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill(tr("Empty Trash").into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
+        return dialog(app, tile, title, tr("They will be gone for good: this cannot be undone.").into(), None, buttons);
     }
-    let title = if n == 1 { format!("Delete \u{201C}{first}\u{201D}?") } else { format!("Delete {n} items?") };
+    let title = if n == 1 { trf("Delete \u{201C}{first}\u{201D}?", &[("first", &first)]) } else { trn("Delete {n} item?|Delete {n} items?", n as u64) };
     let tile = titlebar::tile(t, "strawberry", glyph::TRASH, 52.0, 15.0, 24.0, true).into();
-    let buttons = vec![pill("Cancel".into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill("Delete".into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
-    dialog(app, tile, title, "It will be gone for good: this cannot be undone.".into(), None, buttons)
+    let buttons = vec![pill(tr("Cancel").into(), Message::ConfirmDelete(false), t.field, t.ink, false, true, t), pill(tr("Delete").into(), Message::ConfirmDelete(true), t.danger, Color::WHITE, true, true, t)];
+    dialog(app, tile, title, tr("It will be gone for good: this cannot be undone.").into(), None, buttons)
 }
 
 /// The question before running something (`crate::opener::Question`): the file's own tile (a warning for a program
@@ -349,6 +363,7 @@ fn launch<'a>(app: &'a App, q: &'a crate::opener::Question) -> Element<'a, Messa
         .iter()
         .enumerate()
         .map(|(i, &(l, r))| {
+            let l = tr(l);
             let b = if i == last && r != Reply::Cancel { pill(l.into(), Message::LaunchReply(r), t.accent, t.on_accent, true, true, t) } else { pill(l.into(), Message::LaunchReply(r), t.field, t.ink, false, true, t) };
             container(b).width(Length::FillPortion(l.chars().count() as u16 + 8)).into()
         })
@@ -362,17 +377,17 @@ fn unlock<'a>(app: &'a App, d: &'a crate::app::UnlockDialog) -> Element<'a, Mess
     use crate::app::UnlockMsg as U;
     let t = &app.glass.tokens;
     let tile = titlebar::tile(t, "silver", glyph::LOCK, 52.0, 15.0, 24.0, true).into();
-    let title = format!("Unlock \u{201C}{}\u{201D}", d.volume.name);
+    let title = trf("Unlock \u{201C}{name}\u{201D}", &[("name", &d.volume.name)]);
     let what = match (d.volume.model(), d.volume.connection()) {
         (Some(m), Some(c)) => format!("{m}, {c}"),
         (Some(m), None) => m,
         _ => d.volume.device.clone(),
     };
-    let body = format!("This disk is encrypted. Enter its passphrase to open it.\n{what} \u{b7} {}", human_size(d.volume.size));
+    let body = format!("{}\n{what} \u{b7} {}", tr("This disk is encrypted. Enter its passphrase to open it."), human_size(d.volume.size));
     let (field, ink, accent, muted) = (t.field, t.ink, t.accent, t.muted);
     let err = d.error.is_some();
     let ring = if err { t.danger } else { accent };
-    let mut input = text_input("Passphrase", d.pass.expose()).id(crate::volumes::PASS_ID).secure(!d.show).size(14).padding([8, 12]).width(Length::Fill).style(move |_: &Theme, st| text_input::Style {
+    let mut input = text_input(tr("Passphrase"), d.pass.expose()).id(crate::volumes::PASS_ID).secure(!d.show).size(14).padding([8, 12]).width(Length::Fill).style(move |_: &Theme, st| text_input::Style {
         background: Background::Color(field),
         border: Border { radius: 12.0.into(), width: if matches!(st, text_input::Status::Focused { .. }) || err { 1.5 } else { 0.0 }, color: ring },
         icon: ink,
@@ -388,9 +403,9 @@ fn unlock<'a>(app: &'a App, d: &'a crate::app::UnlockDialog) -> Element<'a, Mess
     if let Some(e) = &d.error {
         extra = extra.push(label(e.as_str(), 12.0, t.danger_text));
     }
-    let unlock_label = if d.busy { "Unlocking\u{2026}" } else { "Unlock" };
+    let unlock_label = if d.busy { tr("Unlocking\u{2026}") } else { tr("Unlock") };
     let primary = if d.busy || d.pass.is_empty() { Color { a: t.accent.a * 0.45, ..t.accent } } else { t.accent };
-    let buttons = vec![pill("Cancel".into(), Message::Unlock(U::Cancel), t.field, t.ink, false, true, t), pill(unlock_label.into(), Message::Unlock(U::Submit), primary, t.on_accent, true, true, t)];
+    let buttons = vec![pill(tr("Cancel").into(), Message::Unlock(U::Cancel), t.field, t.ink, false, true, t), pill(unlock_label.into(), Message::Unlock(U::Submit), primary, t.on_accent, true, true, t)];
     dialog(app, tile, title, body, Some(extra.into()), buttons)
 }
 

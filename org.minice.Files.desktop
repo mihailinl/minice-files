@@ -1,8 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=Files
+Name[ru]=Файлы
 GenericName=File Manager
+GenericName[ru]=Файловый менеджер
 Comment=Browse and organise files
+Comment[ru]=Просмотр и упорядочивание файлов
 Exec=minice-files %U
 Icon=org.minice.Files
 Terminal=false
@@ -10,3 +13,4 @@ Categories=System;FileTools;FileManager;Utility;Core;
 MimeType=inode/directory;
 StartupWMClass=org.minice.Files
 Keywords=files;folders;browser;finder;explorer;
+Keywords[ru]=файлы;папки;проводник;обзор;

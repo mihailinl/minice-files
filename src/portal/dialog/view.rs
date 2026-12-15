@@ -1,6 +1,7 @@
 //! The dialog's window (§6, 940 × 600): header 52 (close button only, the asking app's tile, title and name),
 //! toolbar 44 (back / forward, crumbs, search 190, list / grid, New folder), sidebar 184, the list (or grid), the
 //! preview 220 in the Open variants, and the footer 68 under a hairline. Files' pieces where Files has them.
+use crate::lang::{tr, trf, trn};
 use super::update::{Msg, NAME_ID};
 use super::{accept_label, ChooserUi, Variant};
 use crate::app::{App, Message};
@@ -167,9 +168,9 @@ impl App {
             .chooser(look);
         let mut pane_layers: Vec<Element<'a, Message>> = vec![fv.into()];
         let empty = if let Some(e) = &self.listing.error {
-            Some(format!("Can't open this folder: {e}"))
+            Some(trf("Can't open this folder: {error}", &[("error", &e.to_string())]))
         } else if self.listing.complete && self.listing.order.is_empty() {
-            Some(if self.search.is_empty() { "Empty folder".to_string() } else { "No matches".to_string() })
+            Some(if self.search.is_empty() { tr("Empty folder") } else { tr("No matches") }.to_string())
         } else {
             None
         };
@@ -200,23 +201,16 @@ impl App {
         let n = self.chooser_selection().files.len();
         let boxed: Element<'a, Message> = if ui.variant == Variant::OpenMany && n > 1 {
             let (shade, ink) = (Color { a: 0.55, ..Color::BLACK }, t.ink);
-            let badge = container(medium(format!("{n} selected"), 12.0, ink)).padding([4, 10]).style(move |_| container::Style { background: bg(shade), border: border::rounded(999), ..Default::default() });
+            let badge = container(medium(trf("{n} selected", &[("n", &n.to_string())]), 12.0, ink)).padding([4, 10]).style(move |_| container::Style { background: bg(shade), border: border::rounded(999), ..Default::default() });
             stack![boxed, container(badge).align_right(Length::Fill).align_bottom(150).padding(10)].into()
         } else {
             boxed
         };
         let meta = if crate::recent::is_dir(&path) {
             // the Recent place itself: how many it lists
-            match self.listing.order.len() {
-                1 => "1 item".to_string(),
-                n => format!("{n} items"),
-            }
+            trn("{n} item|{n} items", self.listing.order.len() as u64)
         } else if is_dir {
-            match info.and_then(|i| i.items) {
-                Some(1) => "1 item".to_string(),
-                Some(n) => format!("{n} items"),
-                None => String::new(),
-            }
+            info.and_then(|i| i.items).map(|n| trn("{n} item|{n} items", n as u64)).unwrap_or_default()
         } else {
             let mut m = kind.label_for(&name, false);
             if let Some(s) = info.and_then(|i| i.size) {
@@ -238,11 +232,11 @@ impl App {
         let mut r = Row::new().spacing(10).align_y(Alignment::Center);
         match ui.variant {
             Variant::Save => {
-                let input = text_input("Name", &ui.name).id(NAME_ID).on_input(|s| c(Msg::Name(s))).on_submit(c(Msg::Accept)).size(14).padding(0).width(Length::Fill).style(field_input(t));
-                r = r.push(label("Name", 13.0, t.muted)).push(field_box(input, Some(t.accent), t).width(Length::Fill));
+                let input = text_input(tr("Name"), &ui.name).id(NAME_ID).on_input(|s| c(Msg::Name(s))).on_submit(c(Msg::Accept)).size(14).padding(0).width(Length::Fill).style(field_input(t));
+                r = r.push(label(tr("Name"), 13.0, t.muted)).push(field_box(input, Some(t.accent), t).width(Length::Fill));
             }
             Variant::OpenMany => {
-                let count = if sel.files.is_empty() { "Nothing selected".to_string() } else { format!("{} selected", sel.files.len()) };
+                let count = if sel.files.is_empty() { tr("Nothing selected").to_string() } else { trf("{n} selected", &[("n", &sel.files.len().to_string())]) };
                 let mut chips = Row::new().spacing(6).align_y(Alignment::Center).push(medium(count, 13.0, t.ink));
                 for p in sel.files.iter().take(2) {
                     chips = chips.push(chip(p, t));
@@ -255,12 +249,12 @@ impl App {
             Variant::Folder | Variant::SaveMany => {
                 let target = sel.folder.clone().unwrap_or_else(|| self.listing.dir.clone());
                 // in Recent nothing is the folder until one is selected
-                let (shown, ink) = if crate::recent::is_dir(&target) { ("Select a folder".to_string(), t.muted) } else { (super::tilde(&target, &home), t.ink) };
+                let (shown, ink) = if crate::recent::is_dir(&target) { (tr("Select a folder").to_string(), t.muted) } else { (super::tilde(&target, &home), t.ink) };
                 let path = row![glyph::icon(glyph::FOLDER, 16.0, 1.6, t.muted), text(shown).size(13).font(MONO).color(ink).wrapping(text::Wrapping::None)].spacing(8).align_y(Alignment::Center);
                 if ui.variant == Variant::SaveMany {
                     r = r.push(save_many_tiles(ui, t)).push(label(save_many_label(ui), 13.0, t.muted));
                 } else {
-                    r = r.push(label("Folder", 13.0, t.muted));
+                    r = r.push(label(tr("Folder"), 13.0, t.muted));
                 }
                 r = r.push(field_box(container(path).clip(true), None, t).width(Length::Fill));
             }
@@ -308,7 +302,7 @@ impl App {
             r = r.push(
                 container(
                     pick_list(items, cur, |it: Item| c(Msg::Filter(it.0)))
-                        .placeholder("All files")
+                        .placeholder(tr("All files"))
                         .text_size(13)
                         .padding(Padding { top: 9.0, right: 10.0, bottom: 9.0, left: 12.0 })
                         .width(180)
@@ -320,7 +314,7 @@ impl App {
             );
         }
         let (caption, off) = accept_label(&ui.req, ui.variant, &self.listing.dir, &sel, &ui.name);
-        r = r.push(pill("Cancel".into(), Some(c(Msg::Cancel)), t.field, t.ink, false, 18.0, 0.0, t));
+        r = r.push(pill(tr("Cancel").into(), Some(c(Msg::Cancel)), t.field, t.ink, false, 18.0, 0.0, t));
         r = r.push(pill(caption, (!off).then(|| c(Msg::Accept)), t.accent, t.on_accent, true, 20.0, 96.0, t));
         let rule = t.white(0.06);
         column![
@@ -335,13 +329,13 @@ impl App {
         let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let place = target.parent().map(|p| self.dir_name(p)).unwrap_or_else(|| "/".into());
         let warn = titlebar::tile(t, "honey", glyph::WARNING, 40.0, 12.0, 20.0, false);
-        let title = text(format!("Replace \u{201C}{name}\u{201D}?")).size(16).font(SEMIBOLD).color(t.ink).wrapping(text::Wrapping::WordOrGlyph).line_height(1.35);
-        let body = text(format!("A file with this name already exists in {place}. Replacing it overwrites its contents.")).size(14).color(t.muted).line_height(1.5).wrapping(text::Wrapping::WordOrGlyph);
+        let title = text(trf("Replace \u{201C}{name}\u{201D}?", &[("name", &name)])).size(16).font(SEMIBOLD).color(t.ink).wrapping(text::Wrapping::WordOrGlyph).line_height(1.35);
+        let body = text(trf("A file with this name already exists in {place}. Replacing it overwrites its contents.", &[("place", &place)])).size(14).color(t.muted).line_height(1.5).wrapping(text::Wrapping::WordOrGlyph);
         let danger_ink = Color::from_rgb8(0x1a, 0x0b, 0x0e);
         let buttons = row![
             Space::new().width(Length::Fill),
-            pill("Cancel".into(), Some(c(Msg::Replace(false))), t.field, t.ink, false, 16.0, 0.0, t),
-            pill("Replace".into(), Some(c(Msg::Replace(true))), t.danger, danger_ink, true, 16.0, 0.0, t),
+            pill(tr("Cancel").into(), Some(c(Msg::Replace(false))), t.field, t.ink, false, 16.0, 0.0, t),
+            pill(tr("Replace").into(), Some(c(Msg::Replace(true))), t.danger, danger_ink, true, 16.0, 0.0, t),
         ]
         .spacing(8);
         let card_bg = minice_glass::color::over(t.white(0.05), t.clay);
@@ -398,12 +392,11 @@ fn save_many_label(ui: &ChooserUi) -> String {
         _ => Vec::new(),
     };
     let images = !files.is_empty() && files.iter().all(|f| crate::kind::from_name(&f.to_string_lossy()) == Some(crate::kind::Kind::Image));
-    let n = files.len();
-    match (n, images) {
-        (1, true) => "1 photo to".into(),
-        (1, false) => "1 file to".into(),
-        (n, true) => format!("{n} photos to"),
-        (n, false) => format!("{n} files to"),
+    let n = files.len() as u64;
+    if images {
+        trn("{n} photo to|{n} photos to", n)
+    } else {
+        trn("{n} file to|{n} files to", n)
     }
 }
 

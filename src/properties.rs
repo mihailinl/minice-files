@@ -1,6 +1,7 @@
 //! The Properties window's facts, loaded on a worker: for a disk (usage, filesystem, mount point, device, model,
 //! connection, SSD/HDD, read-only, label, UUID) or for files and folders (kind, size, contents counted in the
 //! background, location, link target, dates, permissions and owner, MIME type).
+use crate::lang::{tr, trf, trn};
 use crate::devices::DiskInfo;
 use crate::places::human_size;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -48,7 +49,7 @@ fn mono(label: &'static str, value: impl Into<String>) -> Fact {
 
 /// "1.2 GB used · 830 GB free · 1 TB total"
 pub fn usage_line(used: u64, total: u64) -> String {
-    format!("{} used \u{b7} {} free \u{b7} {} total", human_size(used), human_size(total.saturating_sub(used)), human_size(total))
+    trf("{used} used \u{b7} {free} free \u{b7} {total} total", &[("used", &human_size(used)), ("free", &human_size(total.saturating_sub(used))), ("total", &human_size(total))])
 }
 
 pub fn disk_props(info: &DiskInfo, name: &str, vol: Option<&crate::udisks::Volume>) -> Props {
@@ -56,15 +57,15 @@ pub fn disk_props(info: &DiskInfo, name: &str, vol: Option<&crate::udisks::Volum
     let mut facts = Vec::new();
     if info.total > 0 {
         let pct = (used as f64 / info.total as f64 * 100.0).round();
-        facts.push(fact("Used", format!("{} ({pct:.0} %)", human_size(used))));
-        facts.push(fact("Free", human_size(info.free)));
-        facts.push(fact("Capacity", human_size(info.total)));
+        facts.push(fact(tr("Used"), format!("{} ({pct:.0} %)", human_size(used))));
+        facts.push(fact(tr("Free"), human_size(info.free)));
+        facts.push(fact(tr("Capacity"), human_size(info.total)));
     }
-    facts.push(fact("Filesystem", info.fstype.clone()));
-    facts.push(mono("Mount point", info.mount.to_string_lossy()));
-    facts.push(mono("Device", info.device.clone()));
+    facts.push(fact(tr("Filesystem"), info.fstype.clone()));
+    facts.push(mono(tr("Mount point"), info.mount.to_string_lossy()));
+    facts.push(mono(tr("Device"), info.device.clone()));
     if let Some(m) = &info.model {
-        facts.push(fact("Model", m.clone()));
+        facts.push(fact(tr("Model"), m.clone()));
     }
     let conn = match (info.connection, info.media) {
         (Some(c), Some(m)) => Some(format!("{c} \u{b7} {m}")),
@@ -73,22 +74,22 @@ pub fn disk_props(info: &DiskInfo, name: &str, vol: Option<&crate::udisks::Volum
         (None, None) => None,
     };
     if let Some(c) = conn {
-        facts.push(fact("Connection", c));
+        facts.push(fact(tr("Connection"), c));
     }
-    facts.push(fact("Access", if info.read_only { "Read only" } else { "Read and write" }));
+    facts.push(fact(tr("Access"), if info.read_only { tr("Read only") } else { tr("Read and write") }));
     if let Some(e) = vol.and_then(|v| v.encryption_line()) {
-        facts.push(fact("Encryption", e));
+        facts.push(fact(tr("Encryption"), e));
     }
     if let Some(l) = &info.label {
-        facts.push(fact("Label", l.clone()));
+        facts.push(fact(tr("Label"), l.clone()));
     }
     if let Some(u) = &info.uuid {
         facts.push(mono("UUID", u.clone()));
     }
     let subtitle = match (info.removable || vol.is_some_and(|v| v.removable), info.connection) {
-        (true, _) => "Removable disk".to_string(),
-        (false, Some("Network")) => "Network disk".to_string(),
-        _ => "Disk".to_string(),
+        (true, _) => tr("Removable disk").to_string(),
+        (false, Some("Network")) => tr("Network disk").to_string(),
+        _ => tr("Disk").to_string(),
     };
     Props {
         target: Target::Disk { mount: info.mount.clone(), name: name.to_string(), volume: vol.cloned().map(Box::new) },
@@ -107,26 +108,26 @@ pub fn disk_props(info: &DiskInfo, name: &str, vol: Option<&crate::udisks::Volum
 pub fn volume_props(v: &crate::udisks::Volume, name: &str) -> Props {
     let mut facts = Vec::new();
     if let Some(e) = v.encryption_line() {
-        facts.push(fact("Encryption", e));
+        facts.push(fact(tr("Encryption"), e));
     }
     if v.state != crate::udisks::VolState::Locked {
-        facts.push(fact("Filesystem", v.fstype.clone()));
+        facts.push(fact(tr("Filesystem"), v.fstype.clone()));
     }
-    facts.push(fact("Capacity", human_size(v.size)));
+    facts.push(fact(tr("Capacity"), human_size(v.size)));
     match &v.state {
-        crate::udisks::VolState::Mounted(m) => facts.push(mono("Mount point", m.to_string_lossy())),
-        crate::udisks::VolState::Locked => facts.push(fact("Mount point", "Not mounted (locked)")),
-        crate::udisks::VolState::Unmounted => facts.push(fact("Mount point", "Not mounted")),
+        crate::udisks::VolState::Mounted(m) => facts.push(mono(tr("Mount point"), m.to_string_lossy())),
+        crate::udisks::VolState::Locked => facts.push(fact(tr("Mount point"), tr("Not mounted (locked)"))),
+        crate::udisks::VolState::Unmounted => facts.push(fact(tr("Mount point"), tr("Not mounted"))),
     }
-    facts.push(mono("Device", v.device.clone()));
+    facts.push(mono(tr("Device"), v.device.clone()));
     if let Some(m) = v.model() {
-        facts.push(fact("Model", m));
+        facts.push(fact(tr("Model"), m));
     }
     if let Some(c) = v.connection() {
-        facts.push(fact("Connection", c));
+        facts.push(fact(tr("Connection"), c));
     }
     if !v.label.is_empty() {
-        facts.push(fact("Label", v.label.clone()));
+        facts.push(fact(tr("Label"), v.label.clone()));
     }
     if !v.uuid.is_empty() {
         facts.push(mono("UUID", v.uuid.clone()));
@@ -134,7 +135,7 @@ pub fn volume_props(v: &crate::udisks::Volume, name: &str) -> Props {
     Props {
         target: Target::Disk { mount: PathBuf::new(), name: name.to_string(), volume: Some(Box::new(v.clone())) },
         title: name.to_string(),
-        subtitle: if v.removable { "Removable disk".into() } else { "Disk".into() },
+        subtitle: if v.removable { tr("Removable disk").into() } else { tr("Disk").into() },
         usage: None,
         facts,
         counting: false,
@@ -196,11 +197,12 @@ pub fn count(paths: &[PathBuf], budget: Duration) -> (u64, u64, u64, bool) {
 }
 
 fn contents_line(dirs: u64, files: u64) -> String {
-    let n = |k: u64, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
+    let folders_text = || trn("{n} folder|{n} folders", dirs);
+    let files_text = || trn("{n} file|{n} files", files);
     match (dirs, files) {
-        (0, f) => n(f, "file", "files"),
-        (d, 0) => n(d, "folder", "folders"),
-        (d, f) => format!("{}, {}", n(d, "folder", "folders"), n(f, "file", "files")),
+        (0, _) => files_text(),
+        (_, 0) => folders_text(),
+        _ => format!("{}, {}", folders_text(), files_text()),
     }
 }
 
@@ -208,20 +210,12 @@ fn size_value(bytes: u64) -> String {
     if bytes < 1000 {
         return human_size(bytes);
     }
-    format!("{} ({} bytes)", human_size(bytes), group_digits(bytes))
+    trf("{size} ({bytes} bytes)", &[("size", &human_size(bytes)), ("bytes", &group_digits(bytes))])
 }
 
-/// 1234567 -> "1,234,567"
+/// 1234567 -> "1,234,567" ("1 234 567" in Russian)
 pub fn group_digits(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    minice_glass::i18n::group_thousands(crate::lang::lang(), n)
 }
 
 /// Facts for files and folders. With `counted` (folders' contents) the sizes are final, else they say "Counting…".
@@ -235,21 +229,21 @@ pub fn path_props(paths: &[PathBuf], home: &Path, counted: Option<(u64, u64, u64
     let size = |facts: &mut Vec<Fact>| match counted {
         Some((d, f, b, done)) => {
             let total = b + file_bytes;
-            facts.push(fact("Size", if done { size_value(total) } else { format!("at least {}", human_size(total)) }));
+            facts.push(fact(tr("Size"), if done { size_value(total) } else { trf("at least {size}", &[("size", &human_size(total))]) }));
             if any_dir {
-                facts.push(fact("Contents", if done { contents_line(d, f) } else { format!("at least {}", contents_line(d, f)) }));
+                facts.push(fact(tr("Contents"), if done { contents_line(d, f) } else { trf("at least {count}", &[("count", &contents_line(d, f))]) }));
             }
         }
-        None if any_dir => facts.push(fact("Size", "Counting\u{2026}")),
-        None => facts.push(fact("Size", size_value(file_bytes))),
+        None if any_dir => facts.push(fact(tr("Size"), tr("Counting\u{2026}"))),
+        None => facts.push(fact(tr("Size"), size_value(file_bytes))),
     };
     if paths.len() > 1 {
-        let title = format!("{} items", paths.len());
+        let title = trn("{n} item|{n} items", paths.len() as u64);
         size(&mut facts);
         if let Some(parent) = first.parent() {
-            facts.push(mono("Location", tilde(parent)));
+            facts.push(mono(tr("Location"), tilde(parent)));
         }
-        return Props { target, title, subtitle: "Selection".into(), usage: None, facts, counting: any_dir && counted.is_none(), kind: crate::kind::Kind::Generic, is_dir: false };
+        return Props { target, title, subtitle: tr("Selection").into(), usage: None, facts, counting: any_dir && counted.is_none(), kind: crate::kind::Kind::Generic, is_dir: false };
     }
     let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| first.display().to_string());
     let lm = first.symlink_metadata().ok();
@@ -258,28 +252,28 @@ pub fn path_props(paths: &[PathBuf], home: &Path, counted: Option<(u64, u64, u64
     let subtitle = kind.label_for(&name, is_dir);
     size(&mut facts);
     if let Some(parent) = first.parent() {
-        facts.push(mono("Location", tilde(parent)));
+        facts.push(mono(tr("Location"), tilde(parent)));
     }
     if lm.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
         if let Ok(t) = std::fs::read_link(&first) {
-            facts.push(mono("Link to", t.display().to_string()));
+            facts.push(mono(tr("Link to"), t.display().to_string()));
         }
     }
     if let Some(m) = &lm {
         if let Some(v) = when(m.modified()) {
-            facts.push(fact("Modified", v));
+            facts.push(fact(tr("Modified"), v));
         }
         if let Some(v) = when(m.created()) {
-            facts.push(fact("Created", v));
+            facts.push(fact(tr("Created"), v));
         }
         if let Some(v) = when(m.accessed()) {
-            facts.push(fact("Opened", v));
+            facts.push(fact(tr("Opened"), v));
         }
-        facts.push(mono("Permissions", format!("{}  {}", mode_string(m.permissions().mode()), user_name(m.uid()))));
+        facts.push(mono(tr("Permissions"), format!("{}  {}", mode_string(m.permissions().mode()), user_name(m.uid()))));
     }
     if !is_dir {
         if let Some(mime) = crate::thumbnailers::mime_for(&name) {
-            facts.push(mono("Type", mime));
+            facts.push(mono(tr("Type"), mime));
         }
     }
     Props { target, title: name, subtitle, usage: None, facts, counting: any_dir && counted.is_none(), kind, is_dir }

@@ -8,6 +8,7 @@
 pub mod update;
 pub mod view;
 
+use crate::lang::{tr, trn};
 use super::request::{ChooserRequest, Filter, Mode};
 use super::response::{ChooserResult, Chosen};
 use std::collections::{HashMap, HashSet};
@@ -123,14 +124,14 @@ pub fn accept_label(req: &ChooserRequest, v: Variant, dir: &Path, sel: &Selectio
     match v {
         Variant::OpenMany => {
             let n = sel.files.len();
-            (if n > 0 { format!("{} {n}", custom.unwrap_or_else(|| "Open".into())) } else { custom.unwrap_or_else(|| "Open".into()) }, n == 0)
+            (if n > 0 { format!("{} {n}", custom.unwrap_or_else(|| tr("Open").into())) } else { custom.unwrap_or_else(|| tr("Open").into()) }, n == 0)
         }
-        Variant::Save if sel.folder.is_some() => ("Open".into(), false),
-        Variant::Save => (custom.unwrap_or_else(|| "Save".into()), name.trim().is_empty() || no_folder),
-        Variant::Open if sel.folder.is_some() => ("Open".into(), false),
-        Variant::Open => (custom.unwrap_or_else(|| "Open".into()), sel.files.is_empty()),
-        Variant::Folder => (custom.unwrap_or_else(|| "Select".into()), no_folder),
-        Variant::SaveMany => (custom.unwrap_or_else(|| "Save here".into()), no_folder),
+        Variant::Save if sel.folder.is_some() => (tr("Open").into(), false),
+        Variant::Save => (custom.unwrap_or_else(|| tr("Save").into()), name.trim().is_empty() || no_folder),
+        Variant::Open if sel.folder.is_some() => (tr("Open").into(), false),
+        Variant::Open => (custom.unwrap_or_else(|| tr("Open").into()), sel.files.is_empty()),
+        Variant::Folder => (custom.unwrap_or_else(|| tr("Select").into()), no_folder),
+        Variant::SaveMany => (custom.unwrap_or_else(|| tr("Save here").into()), no_folder),
     }
 }
 
@@ -276,13 +277,13 @@ impl ChooserUi {
             return self.req.title.clone();
         }
         match self.variant {
-            Variant::Save => "Save File".into(),
-            Variant::Open => "Open File".into(),
-            Variant::OpenMany => "Open Files".into(),
-            Variant::Folder => "Select Folder".into(),
+            Variant::Save => tr("Save File").into(),
+            Variant::Open => tr("Open File").into(),
+            Variant::OpenMany => tr("Open Files").into(),
+            Variant::Folder => tr("Select Folder").into(),
             Variant::SaveMany => match &self.req.mode {
-                Mode::SaveFiles { files } => format!("Save {} Files", files.len()),
-                _ => "Save Files".into(),
+                Mode::SaveFiles { files } => trn("Save {n} File|Save {n} Files", files.len() as u64),
+                _ => tr("Save Files").into(),
             },
         }
     }

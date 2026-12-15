@@ -1,6 +1,7 @@
 //! The header row (54 high) and the tabs row (34) under it (handoff §2, §4): the app tile and window buttons where
 //! the desktop's layout puts them, back / forward, the location capsule with crumbs, search, the grid/list switch and
 //! the information panel toggle.
+use crate::lang::{tr, trf};
 use super::style::{bg, capsule, icon_button, medium, round};
 use crate::app::{App, Message, SEARCH_ID};
 use crate::location::{LocMsg, LOCATION_ID};
@@ -15,14 +16,14 @@ use std::path::{Path, PathBuf};
 /// The crumbs of a folder: (name, path) from its root (Home, or `/`) down to it.
 pub fn crumbs(dir: &Path, home: &Path, trash_files: &Path) -> Vec<(String, PathBuf)> {
     if crate::recent::is_dir(dir) {
-        return vec![("Recent".into(), dir.to_path_buf())];
+        return vec![(tr("Recent").into(), dir.to_path_buf())];
     }
     let (root, root_name) = if dir.starts_with(trash_files) {
-        (trash_files.to_path_buf(), "Trash".to_string())
+        (trash_files.to_path_buf(), tr("Trash").to_string())
     } else if dir.starts_with(home) {
-        (home.to_path_buf(), "Home".to_string())
+        (home.to_path_buf(), tr("Home").to_string())
     } else {
-        (PathBuf::from("/"), "System".to_string())
+        (PathBuf::from("/"), tr("System").to_string())
     };
     let mut v = vec![(root_name, root.clone())];
     let mut cur = root;
@@ -107,7 +108,7 @@ fn location_field<'a>(app: &'a App, edit: &'a crate::location::Edit, bar: Bar) -
     let pad_l = if bar.h < 34.0 { 10.0 } else { 12.0 };
     let hint = edit.error.map(|p| p.hint());
     let hint_w = hint.map_or(0.0, |h| h.chars().count() as f32 * (bar.text - 1.0) * 0.56 + 14.0);
-    let input = text_input("Type a path", &edit.text)
+    let input = text_input(tr("Type a path"), &edit.text)
         .id(LOCATION_ID)
         .on_input(|s| Message::Location(LocMsg::Input(s)))
         .on_submit(Message::Location(LocMsg::Submit))
@@ -139,7 +140,7 @@ pub fn search(app: &App, bar: Bar) -> Element<'_, Message> {
     let t = &app.glass.tokens;
     let (ink, muted, accent, field) = (t.ink, t.muted, t.accent, t.field);
     let ring = !app.search.is_empty();
-    let input = text_input(&format!("Search {}", app.title()), &app.search).id(SEARCH_ID).on_input(Message::Search).size(bar.text.max(13.0)).padding(0).width(Length::Fill).style(move |_: &Theme, _| text_input::Style {
+    let input = text_input(&trf("Search {place}", &[("place", &app.title())]), &app.search).id(SEARCH_ID).on_input(Message::Search).size(bar.text.max(13.0)).padding(0).width(Length::Fill).style(move |_: &Theme, _| text_input::Style {
         background: Background::Color(Color::TRANSPARENT),
         border: Border::default(),
         icon: muted,

@@ -2,6 +2,7 @@
 //! filesystem, `$topdir/.Trash/$uid` (admin-made, sticky) or `$topdir/.Trash-$uid` on other volumes.
 //! The info file is created first with O_EXCL, which reserves the name; then the item is renamed into
 //! `files/` (never copied, so trashing is instant and atomic; symlinks are moved as links).
+use crate::lang::tr;
 #[cfg(test)]
 use percent_encoding::percent_decode_str;
 use percent_encoding::{percent_encode, AsciiSet, CONTROLS};
@@ -55,7 +56,7 @@ impl Trash {
             return Ok(self.home.clone());
         }
         if !self.allow_topdir {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "this volume has no trash"));
+            return Err(io::Error::new(io::ErrorKind::Unsupported, tr("this volume has no trash")));
         }
         let top = mount_top(parent)?;
         topdir_trash(&top, uid())
@@ -64,9 +65,9 @@ impl Trash {
     pub fn trash(&self, item: &Path) -> io::Result<Trashed> {
         fs::symlink_metadata(item)?;
         // the real name bytes (not a lossy copy): a non-UTF-8 name must come back exactly
-        let name = item.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?.as_bytes().to_vec();
+        let name = item.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, tr("no file name")))?.as_bytes().to_vec();
         if name.len() > 240 {
-            return Err(io::Error::other("the name is too long for the Trash (use Delete Permanently)"));
+            return Err(io::Error::other(tr("the name is too long for the Trash (use Delete Permanently)")));
         }
         let dir = self.dir_for(item)?;
         // Path= is absolute for the home trash, relative to the volume's top for a $topdir trash
@@ -161,7 +162,7 @@ pub fn topdir_trash(top: &Path, uid: u32) -> io::Result<PathBuf> {
     let d = top.join(format!(".Trash-{uid}"));
     if let Ok(m) = fs::symlink_metadata(&d) {
         if !m.is_dir() || m.uid() != uid {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the volume's trash is not ours"));
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, tr("the volume's trash is not ours")));
         }
     } else {
         fs::create_dir(&d)?;

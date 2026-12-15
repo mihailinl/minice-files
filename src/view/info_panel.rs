@@ -1,5 +1,6 @@
 //! The information panel (270 wide, slides in from the right): a 168 px preview (the big tile, the picture, or the
 //! first lines of a text file fading out), the name and kind, the facts, and Open plus a second action.
+use crate::lang::{tr, trf, trn};
 use super::style::{bg, label, pill, semibold};
 use crate::app::{App, MenuAction, Message};
 use crate::info::{tilde, Preview};
@@ -78,33 +79,33 @@ pub fn view(app: &App, v: f32) -> Element<'_, Message> {
     if let Some(i) = info {
         if i.is_dir {
             if let Some(n) = i.items {
-                facts = facts.push(fact("Contents", if n == 1 { "1 item".into() } else { format!("{n} items") }, false, t.ink, t));
+                facts = facts.push(fact(tr("Contents"), trn("{n} item|{n} items", n as u64), false, t.ink, t));
             }
         } else if let Some(s) = i.size {
-            facts = facts.push(fact("Size", human_size(s), false, t.ink, t));
+            facts = facts.push(fact(tr("Size"), human_size(s), false, t.ink, t));
         }
         if let Some((w, h)) = i.dims {
-            facts = facts.push(fact("Dimensions", format!("{w} \u{d7} {h}"), false, t.ink, t));
+            facts = facts.push(fact(tr("Dimensions"), format!("{w} \u{d7} {h}"), false, t.ink, t));
         }
-        facts = facts.push(fact("Modified", date_text(i.mtime), false, t.ink, t));
+        facts = facts.push(fact(tr("Modified"), date_text(i.mtime), false, t.ink, t));
         if let Some((branch, changed)) = &i.git {
-            let v = if *changed > 0 { format!("{branch} \u{b7} {changed} changed") } else { branch.clone() };
-            facts = facts.push(fact("Git", v, false, t.accent, t));
+            let v = if *changed > 0 { format!("{branch} \u{b7} {}", trf("{n} changed", &[("n", &changed.to_string())])) } else { branch.clone() };
+            facts = facts.push(fact(tr("Git"), v, false, t.accent, t));
         }
     }
     let loc = path.parent().map(|p| tilde(p, &home)).unwrap_or_else(|| "/".into());
-    facts = facts.push(fact("Location", loc, true, t.ink, t));
+    facts = facts.push(fact(tr("Location"), loc, true, t.ink, t));
 
     let second: Element<'_, Message> = if is_dir {
-        pill("Terminal".into(), Message::Menu(MenuAction::Terminal), t.field, t.ink, false, false, t)
+        pill(tr("Terminal").into(), Message::Menu(MenuAction::Terminal), t.field, t.ink, false, false, t)
     } else {
-        pill("Open with".into(), Message::Menu(MenuAction::OpenWith), t.field, t.ink, false, false, t)
+        pill(tr("Open with").into(), Message::Menu(MenuAction::OpenWith), t.field, t.ink, false, false, t)
     };
     let open: Element<'_, Message> = if path == app.listing.dir {
         // the shown folder is open already: the panel's main action is the terminal
         Space::new().width(Length::Fill).into()
     } else {
-        pill("Open".into(), Message::Menu(MenuAction::Open), t.accent, t.on_accent, true, true, t)
+        pill(tr("Open").into(), Message::Menu(MenuAction::Open), t.accent, t.on_accent, true, true, t)
     };
     let buttons = row![open, second].spacing(6);
 

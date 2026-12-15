@@ -5,6 +5,8 @@
 //!
 //! The widget never touches the filesystem. It reports intent (`ViewEvent`) and publishes its geometry
 //! through a shared cell so the app can hit-test drops and place the rename field.
+use crate::lang::{tr, trf, trn};
+use minice_glass::i18n;
 use crate::model::{Listing, SortKey, F_HIDDEN, F_LINK};
 use crate::ui::tiles::{self, Special};
 use iced::advanced::image::Renderer as _;
@@ -1147,7 +1149,7 @@ impl<'a, Message> FileView<'a, Message> {
                 }
                 let sc = with_alpha(t.muted, t.muted.a * ia);
                 let size = match (e.is_dir(), self.chooser.as_ref()) {
-                    (true, Some(ch)) => ch.counts.get(&idx).map(|n| if *n == 1 { "1 item".to_string() } else { format!("{n} items") }).unwrap_or_default(),
+                    (true, Some(ch)) => ch.counts.get(&idx).map(|n| trn("{n} item|{n} items", *n as u64)).unwrap_or_default(),
                     (true, None) => "\u{2014}".to_string(),
                     (false, _) => crate::places::human_size(e.size),
                 };
@@ -1186,16 +1188,16 @@ impl<'a, Message> FileView<'a, Message> {
             let cy = b.y + header_h / 2.0;
             let heads: &[(SortKey, &str, f32, f32, bool)] = if lm.chooser {
                 &[
-                    (SortKey::Name, "Name", c.name + 14.0, c.size - c.name - 26.0, false),
-                    (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
-                    (SortKey::Modified, if recent { "Used" } else { "Modified" }, c.modified + 12.0, c.end - c.modified - 26.0, true),
+                    (SortKey::Name, tr("Name"), c.name + 14.0, c.size - c.name - 26.0, false),
+                    (SortKey::Size, tr("Size"), c.size + 12.0, c.modified - c.size - 24.0, true),
+                    (SortKey::Modified, if recent { tr("Used") } else { tr("Modified") }, c.modified + 12.0, c.end - c.modified - 26.0, true),
                 ]
             } else {
                 &[
-                    (SortKey::Name, "Name", c.name + 18.0, c.size - c.name - 30.0, false),
-                    (SortKey::Size, "Size", c.size + 12.0, c.modified - c.size - 24.0, true),
-                    (SortKey::Modified, "Modified", c.modified + 12.0, c.kind - c.modified - 24.0, false),
-                    (SortKey::Kind, "Kind", c.kind + 12.0, c.end - c.kind - 30.0, false),
+                    (SortKey::Name, tr("Name"), c.name + 18.0, c.size - c.name - 30.0, false),
+                    (SortKey::Size, tr("Size"), c.size + 12.0, c.modified - c.size - 24.0, true),
+                    (SortKey::Modified, tr("Modified"), c.modified + 12.0, c.kind - c.modified - 24.0, false),
+                    (SortKey::Kind, tr("Kind"), c.kind + 12.0, c.end - c.kind - 30.0, false),
                 ]
             };
             for &(key, title, x, w, right) in heads {
@@ -1253,8 +1255,6 @@ fn local_tm(secs: i64) -> libc::tm {
     tm
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// The mockup's dates: "Today, 12:40", "Yesterday, 09:12", "Dec 3" this year, "Mar 12, 2024" before.
 pub fn date_text(secs: i64) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -1266,12 +1266,12 @@ pub fn date_text_at(secs: i64, now: i64) -> String {
     let days = |tm: &libc::tm| tm.tm_year as i64 * 400 + tm.tm_yday as i64;
     let dd = days(&tn) - days(&tm);
     let hm = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
-    let mon = MONTHS[tm.tm_mon.rem_euclid(12) as usize];
+    let (lang, mon, day) = (crate::lang::lang(), tm.tm_mon.rem_euclid(12) as usize, tm.tm_mday as u32);
     match dd {
-        0 => format!("Today, {hm}"),
-        1 => format!("Yesterday, {hm}"),
-        _ if tm.tm_year == tn.tm_year => format!("{mon} {}", tm.tm_mday),
-        _ => format!("{mon} {}, {}", tm.tm_mday, tm.tm_year + 1900),
+        0 => trf("Today, {time}", &[("time", &hm)]),
+        1 => trf("Yesterday, {time}", &[("time", &hm)]),
+        _ if tm.tm_year == tn.tm_year => i18n::day_month(lang, day, mon),
+        _ => i18n::date(lang, day, mon, tm.tm_year + 1900),
     }
 }
 
@@ -1284,6 +1284,17 @@ impl<'a, Message: 'a> From<FileView<'a, Message>> for Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_in_russian() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        minice_glass::i18n::scoped(minice_glass::i18n::Lang::Ru, || {
+            assert!(date_text_at(now, now).starts_with("Сегодня, "));
+            assert!(date_text_at(now - 86_400, now).starts_with("Вчера, "));
+            let old = date_text_at(now - 400 * 86_400, now);
+            assert!(old.chars().any(|c| ('а'..='я').contains(&c)) && !old.contains(','), "{old}");
+        });
+    }
 
     #[test]
     fn a_moving_scroll_is_drawn_at_whole_pixels() {

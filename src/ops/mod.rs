@@ -13,6 +13,7 @@ pub mod jobs;
 pub mod naming;
 pub mod trash;
 
+use crate::lang::{fill, trk, trn};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -150,7 +151,7 @@ impl Report {
         Some(if self.errors.len() == 1 {
             format!("\u{201C}{name}\u{201D}: {e}")
         } else {
-            format!("{} items failed. \u{201C}{name}\u{201D}: {e}", self.errors.len())
+            fill(&trn("{n} item failed. \u{201C}{name}\u{201D}: {error}|{n} items failed. \u{201C}{name}\u{201D}: {error}", self.errors.len() as u64), &[("name", &name), ("error", &e.to_string())])
         })
     }
 }
@@ -169,28 +170,16 @@ pub enum Undo {
 impl Undo {
     pub fn label(&self) -> &'static str {
         match self {
-            Undo::Move(_) => "Undo Move",
-            Undo::Rename { .. } => "Undo Rename",
-            Undo::Trash(_) => "Undo Move to Trash",
-            Undo::Created(_) => "Undo Copy",
+            Undo::Move(_) => trk!("Undo Move"),
+            Undo::Rename { .. } => trk!("Undo Rename"),
+            Undo::Trash(_) => trk!("Undo Move to Trash"),
+            Undo::Created(_) => trk!("Undo Copy"),
         }
     }
 }
 
 pub fn io_msg(e: &std::io::Error) -> String {
-    match e.kind() {
-        std::io::ErrorKind::PermissionDenied => "permission denied".into(),
-        std::io::ErrorKind::NotFound => "no longer exists".into(),
-        std::io::ErrorKind::AlreadyExists => "an item with that name already exists".into(),
-        _ => {
-            if e.raw_os_error() == Some(libc::ENOSPC) {
-                "not enough free space".into()
-            } else {
-                let s = e.to_string();
-                s.split(" (os error").next().unwrap_or(&s).to_lowercase()
-            }
-        }
-    }
+    crate::lang::io_error(e)
 }
 
 #[cfg(test)]

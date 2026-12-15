@@ -2,6 +2,7 @@
 //! that is clicked, asks for a locked disk's passphrase (the dialog in `view::overlays`), and runs Unmount, Lock and
 //! Eject from a row's menu. Every D-Bus call runs on a worker; the passphrase only lives in [`UnlockDialog`] and the
 //! worker's copy, both zeroed when dropped.
+use crate::lang::{tr, trf, trk};
 use crate::app::{spawn_io, App, MenuAction, Message, UnlockDialog, UnlockMsg};
 use crate::places::{self, Place};
 use crate::udisks::{self, BusError, DiskBus, Secret, VolState, Volume};
@@ -77,7 +78,7 @@ impl App {
                     return Task::none();
                 }
                 let Some(bus) = self.disk_bus.get().cloned() else {
-                    d.error = Some("The disk service is not available".into());
+                    d.error = Some(tr("The disk service is not available").into());
                     return Task::none();
                 };
                 d.busy = true;
@@ -98,7 +99,7 @@ impl App {
             (Err(BusError::WrongPassphrase), Some(d)) => {
                 d.busy = false;
                 d.pass = Secret::default();
-                d.error = Some("Wrong passphrase. Try again.".into());
+                d.error = Some(tr("Wrong passphrase. Try again.").into());
                 return iced::widget::operation::focus(PASS_ID);
             }
             (Err(BusError::Cancelled), Some(d)) => d.busy = false,
@@ -107,7 +108,7 @@ impl App {
                 d.error = Some(e.to_string());
             }
             (Err(BusError::Cancelled), None) => {}
-            (Err(e), None) => self.toast(format!("Could not open the disk: {e}")),
+            (Err(e), None) => self.toast(trf("Could not open the disk: {error}", &[("error", &e.to_string())])),
         }
         Task::none()
     }
@@ -122,9 +123,9 @@ impl App {
             }
         }
         let what = match a {
-            MenuAction::Unmount => "unmount",
-            MenuAction::Lock => "lock",
-            _ => "eject",
+            MenuAction::Unmount => trk!("Could not unmount: {error}"),
+            MenuAction::Lock => trk!("Could not lock: {error}"),
+            _ => trk!("Could not eject: {error}"),
         };
         spawn_io(
             &self.tx,
@@ -135,8 +136,8 @@ impl App {
             },
             move |r| match r {
                 Ok(s) => Message::Toast(s),
-                Err(BusError::Cancelled) => Message::Toast("Cancelled".into()),
-                Err(e) => Message::Toast(format!("Could not {what}: {e}")),
+                Err(BusError::Cancelled) => Message::Toast(tr("Cancelled").into()),
+                Err(e) => Message::Toast(trf(what, &[("error", &e.to_string())])),
             },
         );
     }

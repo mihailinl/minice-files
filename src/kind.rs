@@ -1,5 +1,6 @@
 //! Kind detection: the extension first (shared-mime-info's globs2 when installed, else a built-in table),
 //! then content magic (`infer`) for files without a known extension. Runs on the lister thread.
+use crate::lang::{tr, trf, trk};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -25,51 +26,57 @@ impl Kind {
     /// The "Kind" column text, e.g. "PNG image", "Folder", "Rust source".
     pub fn label_for(&self, name: &str, is_dir: bool) -> String {
         if is_dir {
-            return "Folder".into();
+            return tr("Folder").into();
         }
         let ext = ext_of(name).map(|e| e.to_ascii_uppercase());
         let e = ext.as_deref().unwrap_or("");
         if is_3d_model(e) {
-            return format!("{e} model");
+            return trf("{e} model", &[("e", e)]);
         }
         if e == "DESKTOP" {
-            return "App launcher".into();
+            return tr("App launcher").into();
         }
         match self {
-            Kind::Folder => "Folder".into(),
-            Kind::Image => format!("{e} image").trim_start().into(),
-            Kind::Video => format!("{e} video").trim_start().into(),
-            Kind::Audio => format!("{e} audio").trim_start().into(),
+            Kind::Folder => tr("Folder").into(),
+            Kind::Image => with_ext(trk!("{e} image"), e),
+            Kind::Video => with_ext(trk!("{e} video"), e),
+            Kind::Audio => with_ext(trk!("{e} audio"), e),
             Kind::Archive => match e {
-                "7Z" => "7-Zip archive".into(),
-                "GZ" | "TGZ" => "Gzip archive".into(),
-                "ZST" => "Zstandard archive".into(),
-                "DEB" => "Debian package".into(),
-                "APK" => "Android app".into(),
-                _ => format!("{e} archive").trim_start().into(),
+                "7Z" => tr("7-Zip archive").into(),
+                "GZ" | "TGZ" => tr("Gzip archive").into(),
+                "ZST" => tr("Zstandard archive").into(),
+                "DEB" => tr("Debian package").into(),
+                "APK" => tr("Android app").into(),
+                _ => with_ext(trk!("{e} archive"), e),
             },
-            Kind::Pdf => "PDF document".into(),
-            Kind::Executable => "Executable".into(),
-            Kind::Disk => "Disk image".into(),
-            Kind::Font => "Font".into(),
-            Kind::Document => format!("{e} document").trim_start().into(),
+            Kind::Pdf => tr("PDF document").into(),
+            Kind::Executable => tr("Executable").into(),
+            Kind::Disk => tr("Disk image").into(),
+            Kind::Font => tr("Font").into(),
+            Kind::Document => with_ext(trk!("{e} document"), e),
             Kind::Text => match e {
-                "MD" => "Markdown".into(),
-                "" | "TXT" => "Plain text".into(),
-                "LOG" => "Log file".into(),
-                "CSV" => "CSV table".into(),
-                _ => format!("{e} text"),
+                "MD" => tr("Markdown").into(),
+                "" | "TXT" => tr("Plain text").into(),
+                "LOG" => tr("Log file").into(),
+                "CSV" => tr("CSV table").into(),
+                _ => trf("{e} text", &[("e", e)]),
             },
             Kind::Code => code_label(e),
             Kind::Generic => {
                 if e.is_empty() {
-                    "Document".into()
+                    tr("Document").into()
                 } else {
-                    format!("{e} file")
+                    trf("{e} file", &[("e", e)])
                 }
             }
         }
     }
+}
+
+/// A kind named by its extension, `key` like "{e} image": without an extension just the word ("image"; Russian's
+/// "{e}-изображение" loses its hyphen too).
+fn with_ext(key: &'static str, e: &str) -> String {
+    trf(key, &[("e", e)]).trim().trim_start_matches('-').to_string()
 }
 
 /// 3D model formats (by upper-case extension), whatever their content looks like to the mime database.
@@ -79,17 +86,17 @@ pub fn is_3d_model(ext_upper: &str) -> bool {
 
 fn code_label(e: &str) -> String {
     match e {
-        "RS" => "Rust source".into(),
-        "PY" => "Python script".into(),
-        "JS" | "MJS" => "JavaScript".into(),
-        "TS" => "TypeScript".into(),
-        "C" | "H" => "C source".into(),
-        "CPP" | "CC" | "HPP" => "C++ source".into(),
-        "SH" | "BASH" | "FISH" => "Shell script".into(),
-        "TOML" | "YAML" | "YML" | "JSON" | "INI" | "CONF" => format!("{e} config"),
-        "HTML" | "HTM" => "HTML page".into(),
-        "CSS" => "Stylesheet".into(),
-        _ => format!("{e} source"),
+        "RS" => tr("Rust source").into(),
+        "PY" => tr("Python script").into(),
+        "JS" | "MJS" => tr("JavaScript").into(),
+        "TS" => tr("TypeScript").into(),
+        "C" | "H" => tr("C source").into(),
+        "CPP" | "CC" | "HPP" => tr("C++ source").into(),
+        "SH" | "BASH" | "FISH" => tr("Shell script").into(),
+        "TOML" | "YAML" | "YML" | "JSON" | "INI" | "CONF" => trf("{e} config", &[("e", e)]),
+        "HTML" | "HTM" => tr("HTML page").into(),
+        "CSS" => tr("Stylesheet").into(),
+        _ => trf("{e} source", &[("e", e)]),
     }
 }
 
@@ -199,6 +206,16 @@ pub fn sniff(path: &Path) -> Option<Kind> {
 mod tests {
     use super::*;
     use crate::ops::testutil::tempdir;
+
+    #[test]
+    fn kinds_in_russian() {
+        minice_glass::i18n::scoped(minice_glass::i18n::Lang::Ru, || {
+            assert_eq!(Kind::Image.label_for("a.png", false), "PNG-изображение");
+            assert_eq!(Kind::Folder.label_for("x", true), "Папка");
+            assert_eq!(Kind::Image.label_for("noext", false), "изображение", "no extension: no hyphen, like English \"image\"");
+            assert_eq!(Kind::Code.label_for("main.rs", false), "Исходный код Rust");
+        });
+    }
 
     #[test]
     fn names() {

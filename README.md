@@ -36,6 +36,8 @@ licensed.
   (`ShowFolders`, `ShowItems`, `ShowItemProperties`).
 - **Follows the desktop**: the Minice theme, KDE colour schemes and accent, the portal's light/dark and high contrast
   settings, the window-button layout of KWin or GNOME, and reduced motion. Changes apply without a restart.
+- **English or Russian**, following the system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`; `MINICE_LANG=en|ru`
+  overrides), with Russian plurals, sizes (КБ, МБ, ГБ) and dates.
 
 Keyboard: arrows move (Shift extends), Enter opens, Alt+Enter properties, Backspace or Alt+Left back, Alt+Right
 forward, Alt+Up parent folder, F2 rename, Delete moves to the Trash (Shift+Delete deletes for good), Ctrl+C / X / V,
