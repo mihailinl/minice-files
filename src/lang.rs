@@ -393,7 +393,6 @@ const RU: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use minice_glass::i18n::audit;
-    use std::collections::HashSet;
 
     const FNS: &[&str] = &["tr", "trf", "trn", "trk!"];
 
@@ -451,76 +450,33 @@ mod tests {
     /// table.
     const SKIPPED_FILES: &[&str] = &["src/script.rs", "src/udisks/fake.rs", "src/udisks/bus.rs", "src/lang.rs", "src/testbus.rs"];
 
-    fn sources() -> Vec<(String, String)> {
-        audit::rust_sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
-    }
-
-    fn used_keys() -> Vec<audit::Literal> {
-        sources().iter().flat_map(|(f, s)| audit::keys(&audit::literals(f, s), FNS)).collect()
+    fn check() -> audit::Check<'static> {
+        let sources = audit::rust_sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+        audit::Check { sources, fns: FNS, table: RU, allowed: ALLOWED, skipped: SKIPPED_FILES }
     }
 
     #[test]
     fn every_key_has_a_russian_entry() {
-        let missing: Vec<String> =
-            used_keys().into_iter().filter(|k| ru(&k.text).is_none()).map(|k| format!("{}:{} {:?}", k.file, k.line, k.text)).collect();
+        let missing = check().missing_keys();
         assert!(missing.is_empty(), "keys without a Russian entry:\n{}", missing.join("\n"));
     }
 
     #[test]
     fn every_entry_is_used_and_once() {
-        let used: HashSet<String> = used_keys().into_iter().map(|k| k.text).collect();
-        let mut seen = HashSet::new();
-        for (en, _) in RU {
-            assert!(seen.insert(*en), "{en:?} twice in the table");
-            assert!(used.contains(*en), "{en:?} is in the table but no code uses it");
-        }
+        let unused = check().unused_entries();
+        assert!(unused.is_empty(), "{}", unused.join("\n"));
     }
 
     #[test]
     fn entries_keep_their_slots_and_plural_forms() {
-        let slots = |s: &str| {
-            let mut v: Vec<String> = s.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|(n, _)| n.to_owned()).collect();
-            v.sort();
-            v.dedup();
-            v
-        };
-        for (en, ru) in RU {
-            assert!(!ru.trim().is_empty(), "{en:?}: empty");
-            assert_eq!(slots(en), slots(ru), "{en:?} → {ru:?}: the slots differ");
-            if en.contains('|') {
-                assert_eq!(en.split('|').count(), 2, "{en:?}: English plurals have one|other");
-                assert_eq!(ru.split('|').count(), 3, "{ru:?}: Russian plurals have one|few|many");
-            } else {
-                assert!(!ru.contains('|'), "{ru:?}: a plural for a plain key");
-            }
-        }
+        let bad = check().bad_entries();
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     #[test]
     fn no_english_literal_is_left_outside_the_table() {
-        let allowed: HashSet<(&str, &str)> = ALLOWED.iter().copied().collect();
-        let mut used_allowed: HashSet<(String, String)> = HashSet::new();
-        let mut left = Vec::new();
-        for (f, s) in sources() {
-            if SKIPPED_FILES.contains(&f.as_str()) {
-                continue;
-            }
-            for l in audit::literals(&f, &s) {
-                if l.call.as_deref().is_some_and(|c| FNS.contains(&c)) {
-                    continue;
-                }
-                if allowed.contains(&(f.as_str(), l.text.as_str())) {
-                    used_allowed.insert((f.clone(), l.text.clone()));
-                    continue;
-                }
-                if audit::looks_english(&l.text) {
-                    left.push(format!("{}:{} {:?}", l.file, l.line, l.text));
-                }
-            }
-        }
+        let left = check().stray_literals();
         assert!(left.is_empty(), "{} English literals outside tr()/trf()/trn()/trk!():\n{}", left.len(), left.join("\n"));
-        let unused: Vec<_> = ALLOWED.iter().filter(|(f, l)| !used_allowed.contains(&(f.to_string(), l.to_string()))).collect();
-        assert!(unused.is_empty(), "allow-list entries no literal needs: {unused:?}");
     }
 
     #[test]
